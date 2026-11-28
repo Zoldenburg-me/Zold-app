@@ -377,6 +377,20 @@ await check("the editor keeps the customer's VAT ID on an original issued withou
   const src = readFileSync(path.join(import.meta.dirname, "../services/api/public/business/invoice.js"), "utf8");
   const fn = src.slice(src.indexOf("export function correctionDraft"), src.indexOf("\n}\n", src.indexOf("export function correctionDraft")));
   assert.match(fn, /isBusiness: d\.recipientIsBusiness \?\? !!d\.recipient\?\.vatId/);
+  // The hidden email survives a name typo fixed under the same VAT ID.
+  assert.match(src, /name === orig\.name \|\| \(orig\.vatId && isBusiness && val\("inv-r-vat"\) === orig\.vatId\)/);
+});
+
+await check("null in a correction keeps the original's value; an empty text clears it", async () => {
+  const r = await call("POST", "/api/orgs/org_de/invoicing/issue", "u_owner", { ...reverseCharge, notes: "Thank you" });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const kept = await correct(r.data.invoice.id, "u_owner", { acceptWarnings: true, notes: null, supplyDate: null });
+  assert.equal(kept.status, 201, JSON.stringify(kept.data));
+  assert.equal(kept.data.invoice.issued.notes, "Thank you");
+  assert.equal(kept.data.invoice.issued.supplyDate, r.data.invoice.issued.supplyDate);
+  const cleared = await correct(kept.data.invoice.id, "u_owner", { acceptWarnings: true, notes: "" });
+  assert.equal(cleared.status, 201, JSON.stringify(cleared.data));
+  assert.ok(!cleared.data.invoice.issued.notes);
 });
 
 server.close();
