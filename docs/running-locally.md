@@ -158,6 +158,9 @@ Rules, because whatever is on `production` is what both deployments run:
 
 ### Lease changes (zoldhq.com)
 
+zoldhq.com is moving to a static site on Cloudflare Pages and this lease
+closes: `docs/zoldhq-static-site.md`.
+
 A merge deploys zoldhq.com; anything else (env, a pin, a new lease, close) is
 a lease change. The user's own message in their session is the permission: do
 exactly what it asks, with no second confirmation and nothing more. A brief
