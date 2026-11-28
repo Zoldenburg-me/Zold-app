@@ -760,6 +760,13 @@ export const KLEINBETRAG_LIMIT_CENTS = 250_00;
 
 const has = (v?: unknown) => typeof v === "string" && v.trim() !== "";
 
+/** A calendar day, YYYY-MM-DD. Round-tripped: Date reads 2026-02-30 as 2 March
+ *  rather than refusing it. */
+export function isDay(v: string): boolean {
+  const d = new Date(`${v}T00:00:00Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
 /**
  * Check a draft against the content rules and report every problem at once.
  *
@@ -841,13 +848,12 @@ export function checkCompliance(
     );
   }
 
-  // Any invoice that prints a period prints a real one, in every rule set.
+  // Any invoice that prints a service date or period prints a real one, in
+  // every rule set.
+  if (has(draft.supplyDate) && !isDay(draft.supplyDate!)) {
+    add("error", "supplyDate", `The date of supply must be a date (YYYY-MM-DD), not ${draft.supplyDate}.`, basis("§ 14 Abs. 4 Nr. 6 UStG", "Art. 226(7) VAT Directive"));
+  }
   if (draft.supplyPeriod) {
-    // Round-tripped like the issue date: 2026-02-30 is not a day.
-    const isDay = (v: string) => {
-      const d = new Date(`${v}T00:00:00Z`);
-      return /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
-    };
     const { from, to } = draft.supplyPeriod;
     if (!isDay(from) || !isDay(to) || from > to) {
       add("error", "supplyPeriod", `The period of supply must be two dates, the first not after the second (${from} – ${to}).`, basis("§ 14 Abs. 4 Nr. 6 UStG", "Art. 226(7) VAT Directive"));
