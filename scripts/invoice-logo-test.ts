@@ -138,6 +138,12 @@ await check("a member who may issue but not change the business profile cannot s
   assert.equal((await setLogo(png(), "u_view")).status, 403);
 });
 
+await check("a logo and a logoId in one request are refused, not one silently dropped", async () => {
+  const r = await call("PATCH", "/api/orgs/org_de/invoicing/profile", "u_owner", { logo: png("A"), logoId: "x" });
+  assert.equal(r.status, 400, JSON.stringify(r.data));
+  assert.equal(r.data.field, "logo");
+});
+
 let first: any;
 await check("the owner sets a logo; the link prints it, the profile returns only the current one", async () => {
   const r = await setLogo(png("A"));
