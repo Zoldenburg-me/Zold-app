@@ -11,6 +11,8 @@
  */
 // Must be first: pins the local chain before config.js reads the environment.
 import "./_local-chain.js";
+// Tests the JSON backend zoldhq.com runs until its cut-over (docs/oracle-host.md "Testnet cut-over").
+process.env.STORE_BACKEND = "json";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

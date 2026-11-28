@@ -82,7 +82,7 @@ for (const state of ["PAYOUT_FUNDING_PENDING", "PAYOUT_READY"] as const) {
   await store.addTransfer({
     id: `t-stranded-${state}`,
     userId: "u-anchor-sweep",
-    quoteId: "q-anchor-sweep",
+    quoteId: `q-stranded-${state}`,
     rail: "cash",
     recipientName: "Recipient",
     recipientPhone: "+254700000000",
@@ -116,7 +116,7 @@ for (const state of ["PAYOUT_FUNDING_PENDING", "PAYOUT_READY"]) {
 await store.addTransfer({
   id: "t-uncertain",
   userId: "u-anchor-sweep",
-  quoteId: "q-anchor-sweep",
+  quoteId: "q-uncertain",
   rail: "cash",
   recipientName: "Recipient",
   recipientPhone: "+254700000000",

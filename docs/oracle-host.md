@@ -5,7 +5,7 @@ The how of `docs/postgres-store-design.md` §7, §7.1 and §7.2: one OCI Ampere
 cluster per deployment on unix sockets, and the hub in its own database in
 mainnet's cluster. The scripts are in `scripts/oracle-host/`.
 
-**app.zoldhq.com runs here; zoldhq.com does not yet.** `provision.sh
+**app.zoldhq.com runs here; zoldhq.com does not yet** (its plan: "Testnet cut-over" below). `provision.sh
 mainnet` ran on the owner's instance (Ampere A1, Ubuntu 24.04, Frankfurt):
 the cluster `17/mainnet` on a loop-mounted image, `stanza-create` and `check`
 against `repo1` (OCI Frankfurt) and `repo2` (Cloudflare R2), the database
@@ -199,6 +199,72 @@ no one signs up again.
 7. Rollback: design §6, "Rollback" (`zold_app` `NOLOGIN`, export with
    `pg-export`, a JSON API on that `db.json`; with the lease closed, as
    mainnet's is, on a new lease or host).
+
+## Testnet cut-over: zoldhq.com (plan, the owner's to approve)
+
+zoldhq.com (Base Sepolia, Monerium sandbox) still runs the JSON store on
+its Akash lease, which follows `production` and keeps `/data/db.json` (and
+`/data/backups/`, up to 30 plaintext copies) on the lease volume. Closing
+the lease deletes every account, so the lease stays up until step 9. The
+owner runs or approves every step that touches the host, the lease or the
+tunnel. The JSON backend is deleted from the code only after step 8.
+
+The hostname stays `zoldhq.com`: its users' passkeys are bound to that RP
+ID, so a move to another name would lock them out. Only the tunnel's
+connector moves.
+
+1. **Host half.** As for mainnet, on `oracle-arm`: the `/srv/pg/testnet`
+   volume (or loop image), the `TESTNET_*` values in `host.env`,
+   `provision.sh testnet`, `toolchain-check.sh`, `pgbackrest check` and a
+   first full backup to each repository, each alert once. `HUB_TESTNET=0`.
+2. **Restore drill.** One drill of the testnet cluster (above), before it
+   holds data. This is also the first timed testnet rebuild the recovery
+   target asks for.
+3. **API environment.** `/etc/zold/testnet.env`: the lease's environment
+   (the values in the owner's `.env.age`, not `.env.mainnet.age`) plus
+   `STORE_BACKEND=postgres`,
+   `DATABASE_URL=postgresql://zold_app@/zold?host=/run/postgresql-testnet&port=5433`,
+   `TRANSF_DB_PATH=/var/lib/zold-testnet/db.json` (only its directory is
+   used, for the operator enrolment file) and `TRANSF_API_PORT=3001`.
+   `/etc/zold/testnet.deployments.json`: the lease's `deployments.json`
+   (chain 84532). With both in place the deploy timer starts the API on the
+   empty, migrated database: keep the tunnel on the lease until step 7.
+   Stop `zold-api@testnet` again before step 6.
+4. **Preconditions.** `check:pg` on the commit `production` points at;
+   `npm run preflight` with the testnet environment.
+5. **Report on an early copy.** On the lease shell, `scripts/backup-db.sh`
+   (age-encrypted; needs `age` and the recipients there). Decrypt it as in
+   step 7 and run `npm run pg-import -- report /run/zold-import/db.json`
+   (no database needed), then `rm` it. Any blocking finding is fixed on the
+   lease before the downtime.
+6. **Drain and stop.** No transfer, crypto send or safe op in a non-final
+   state, no no-reference SEPA transfer waiting (design §6 step 2). Stop the
+   API on the lease so that `start.mjs` does not start it again (the owner
+   stops it the way mainnet's was stopped); keep the lease and its volume.
+   Take the final `scripts/backup-db.sh` copy.
+7. **Import.** Copy the final `.age` to the host. Decrypt it on the owner's
+   machine and stream it over SSH into an owner-only file on a tmpfs
+   (`/run/zold-import/db.json`, the deploy user's, mode 600), since
+   `pg-import` reads the file twice. As `zold-deploy-testnet`:
+   `DATABASE_URL=postgresql://zold_owner@/zold?host=/run/postgresql-testnet&port=5433 npm run pg-import -- import /run/zold-import/db.json`,
+   then `verify` on the same file. Then `rm` it. A mismatch: stop, and
+   start the lease again on its `db.json`.
+8. **Switch.** `systemctl start zold-api@testnet`, wait for
+   `/api/health`, install the host `cloudflared` for the zoldhq.com tunnel
+   (the lease's tunnel token, as mainnet did) and stop the lease's
+   `cloudflared`, so the tunnel has one connector. Smoke: passkey sign-in
+   on zoldhq.com, balances, the last transfers, the admin audit on
+   admin.zoldhq.com. No money moves.
+9. **Close.** The lease (and its plaintext `/data/backups/`) is closed only
+   at the owner's word. Rollback until then: point the tunnel back at the
+   lease and start its API on its `db.json`, while Postgres has taken no
+   write.
+
+After step 8 the code change that deletes the JSON backend can merge:
+`pg-import` (it reads `db.json` through the JSON store's loader), `pg-export`
+and the JSON rollback above go with it, and rollback is a point-in-time
+restore. `TRANSF_DB_PATH` then names only the data directory, renamed in the
+same change, which edits both `/etc/zold/<dep>.env` files.
 
 ## Host loss and rebuild
 

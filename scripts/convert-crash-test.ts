@@ -18,6 +18,8 @@
  */
 // Must be first: pins chain, keys and a throwaway database.
 import "./_local-chain.js";
+// Tests the JSON backend zoldhq.com runs until its cut-over (docs/oracle-host.md "Testnet cut-over"): a failed persist and the restart that reads db.json.
+process.env.STORE_BACKEND = "json";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";

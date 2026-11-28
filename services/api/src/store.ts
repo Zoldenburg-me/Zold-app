@@ -17,9 +17,9 @@ import { mkdirSync } from "node:fs";
 import { beginWrites, DATA_DIR, db, endWrites, initStore as initJsonStore, persist, pruneSessions, seedChartOfAccounts, type Db } from "./store/db.js";
 import { jsonBackend, type StoreBackend } from "./store/backend.js";
 import { createPgStore } from "./store/pg/backend.js";
-import { assertSchemaCurrent } from "./store/pg/migrate.js";
-import { API_QUERY_TIMEOUT_MS, openPool, pgPoolConfig, type Database } from "./store/pg/sql.js";
-import { DATABASE_CA, DATABASE_URL, IS_REAL_MONEY_CHAIN, STORE_BACKEND } from "./config/env.js";
+import { assertSchemaCurrent, migrate } from "./store/pg/migrate.js";
+import { API_QUERY_TIMEOUT_MS, openPool, pgliteDatabase, pgPoolConfig, type Database } from "./store/pg/sql.js";
+import { DATABASE_CA, DATABASE_IS_PGLITE, DATABASE_URL, IS_REAL_MONEY_CHAIN, STORE_BACKEND } from "./config/env.js";
 import { auditEntry } from "./audit.js";
 import type {
   Account,
@@ -1593,9 +1593,52 @@ export const jsonCore = {
   },
 };
 
+/**
+ * PGlite at `pglite:memory` or `pglite:<dir>` (config/env.ts), opened and
+ * migrated on first use: a local database is its own deploy. Loaded only
+ * here, so production never imports PGlite (a devDependency).
+ * shortcut: one process per PGlite directory and no start lock, so a second
+ * process on the same directory is not refused; fine for dev and tests.
+ */
+function openPglite(url: string): Database {
+  const where = url.slice("pglite:".length);
+  unrefPgliteTimers();
+  const ready = import("@electric-sql/pglite").then(async ({ PGlite }) => {
+    if (where !== "memory") mkdirSync(where, { recursive: true, mode: 0o700 });
+    const d = pgliteDatabase((await PGlite.create(where === "memory" ? undefined : where)) as never);
+    await migrate(d);
+    return d;
+  });
+  return {
+    query: async (text, params) => (await ready).query(text, params),
+    exec: async (text) => (await ready).exec(text),
+    tx: async (fn) => (await ready).tx(fn),
+    close: async () => (await ready).close(),
+  };
+}
+
+/**
+ * PGlite's Postgres re-arms its own timeouts through `setTimeout`
+ * (`__setitimer_js`), so a process that has finished never goes idle and
+ * exits. Those timers do not hold the process open; every other timer does.
+ */
+function unrefPgliteTimers() {
+  const plain = globalThis.setTimeout;
+  const wrapped = (fn: (...a: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    const t = plain(fn, ms, ...args);
+    if (new Error().stack?.includes("__setitimer_js")) t.unref();
+    return t;
+  };
+  // Keeps util.promisify's custom form.
+  Object.defineProperties(wrapped, Object.getOwnPropertyDescriptors(plain));
+  globalThis.setTimeout = wrapped as typeof setTimeout;
+}
+
 /** The Postgres database when STORE_BACKEND=postgres (config/env.ts). */
 const pgDatabase: Database | undefined =
-  STORE_BACKEND === "postgres" ? openPool(DATABASE_URL, { ca: DATABASE_CA, realMoney: IS_REAL_MONEY_CHAIN, queryTimeoutMs: API_QUERY_TIMEOUT_MS }) : undefined;
+  STORE_BACKEND !== "postgres" ? undefined
+  : DATABASE_IS_PGLITE ? openPglite(DATABASE_URL)
+  : openPool(DATABASE_URL, { ca: DATABASE_CA, realMoney: IS_REAL_MONEY_CHAIN, queryTimeoutMs: API_QUERY_TIMEOUT_MS });
 
 /**
  * The store (store/backend.ts): every method async. JSON: behind one mutex,
@@ -1617,7 +1660,7 @@ export async function initStore(): Promise<void> {
 }
 
 /** The settings of the start lock's own connection (store/pg/start-lock.ts),
- *  or undefined on JSON, which needs none. */
+ *  or undefined on JSON and PGlite, which run in one process. */
 export function startLockConfig() {
-  return pgDatabase ? pgPoolConfig(DATABASE_URL, { ca: DATABASE_CA, realMoney: IS_REAL_MONEY_CHAIN }) : undefined;
+  return pgDatabase && !DATABASE_IS_PGLITE ? pgPoolConfig(DATABASE_URL, { ca: DATABASE_CA, realMoney: IS_REAL_MONEY_CHAIN }) : undefined;
 }

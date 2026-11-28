@@ -7,7 +7,7 @@ Linked from `AGENTS.md`.
 | | `npm run dev` | `npm run api` |
 |---|---|---|
 | chain | local hardhat 31337 | whatever `TRANSF_CHAIN_ID` says (8453 default) |
-| database | `data/db.dev.json`, **wiped every start** | `data/db.json`, preserved |
+| database | PGlite in the API's memory, **empty every start** | `DATABASE_URL=pglite:data/pglite` (kept), else the JSON default `data/db.json` |
 | passkey Safe deploy | **impossible** | works |
 
 Passkey Safe deployment goes through an ERC-4337 bundler and paymaster; local
@@ -22,8 +22,11 @@ EntryPoint, then a throwaway deployment op, never signed), recovery module and s
 forwarding, and that every configured wallet is in `wallets.json`
 (`docs/wallets.md`) — and exits 1 on any FAIL. `--chain 8453 --gas token` overrides.
 
-`npm run dev` wiping its own db is why test accounts vanish between runs — and
-why the live accounts in `data/db.json` must never be exercised with it.
+`npm run dev` starting empty is why test accounts vanish between runs.
+`DATABASE_URL=pglite:<dir>` (with `STORE_BACKEND=postgres`) is Postgres 17
+in the API's process, migrated on open, kept in `<dir>`; `pglite:memory`
+keeps nothing. The API refuses either under `NODE_ENV=production`. One
+process per directory: nothing stops a second one opening it.
 
 Imported wallets sync only on chains with an RPC: `WALLET_SYNC_RPC_1=https://…`
 (or `WALLET_SYNC_RPCS='{"1":"https://…"}'`). Locally, point
@@ -182,8 +185,11 @@ Human testing on a test deployment follows `docs/test-round.md`; none runs now.
 ## Postgres
 
 app.zoldhq.com runs the Postgres backend (`docs/postgres-store-design.md`)
-on the Oracle host (`docs/oracle-host.md`); local runs use the
-JSON store (`data/db.json`), the default.
+on the Oracle host (`docs/oracle-host.md`); a local `npm run api` uses the
+JSON store (`data/db.json`), the default. `npm run dev` and the suites run on
+PGlite in memory: `scripts/_test-env.ts` sets `STORE_BACKEND=postgres` and
+`DATABASE_URL=pglite:memory`, never inherited from the shell or `.env`.
+The few suites whose subject is the JSON file pin `STORE_BACKEND=json`.
 
 - `STORE_BACKEND=postgres` with `DATABASE_URL` (and `DATABASE_CA` for a TLS
   host) puts the API on it, on any chain. On a real-money chain a host

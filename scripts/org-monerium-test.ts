@@ -35,13 +35,13 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import express from "express";
 
-const DB = path.join(mkdtempSync(path.join(tmpdir(), "zold-org-monerium-")), "db.json");
-process.env.TRANSF_DB_PATH = DB;
+process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-org-monerium-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.LOCAL_HARNESS = "";
 process.env.TRANSF_RPC_URL = "http://127.0.0.1:9";
 
 const { initStore, store } = await import("../services/api/src/store.js");
+const { storedText } = await import("./_stored-text.js");
 const { resolveOrg } = await import("../services/api/src/routes/org-context.js");
 const { createOrgMoneriumRoutes, orgMoneriumStatus } = await import("../services/api/src/routes/business/org-monerium.js");
 const { MoneriumApiError } = await import("../services/api/src/adapters/monerium-client.js");
@@ -228,7 +228,7 @@ await check("an admin connects: checked first, sealed under the org row, never r
   const site = STORED_SECRETS.find((s) => s.site === SECRETS.orgMoneriumApiSecret)!;
   assert.deepEqual(await site.rows(), [{ rowId: "org_co", stored: m.clientSecretEnc }], "re-encryption walks it");
   await neverLeaks((await call("GET", "/org_co/monerium", "u_olga")).text);
-  assert.ok(!readFileSync(DB, "utf8").includes(SECRET), "never in the clear on disk");
+  assert.ok(!(await storedText()).includes(SECRET), "never in the clear in the store");
 });
 
 await check("check again: an approved profile is connected; the secret used is the stored one", async () => {

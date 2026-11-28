@@ -185,14 +185,14 @@ await check("a Stellar payout hash shows once in the route list, a legacy one st
   const H2 = "cd".repeat(32);
   const pickup = { referenceCode: "R1", provider: "anchor:test", status: "PENDING", anchorTransactionId: "anchor-tx" };
   await store.addTransfer({
-    id: "t_anchor_sent", userId: "u_live", quoteId: "q", rail: "cash", state: "PAYOUT_READY", sendEur: 10, receiveKes: 1000,
+    id: "t_anchor_sent", userId: "u_live", quoteId: "q_t_anchor_sent", rail: "cash", state: "PAYOUT_READY", sendEur: 10, receiveKes: 1000,
     recipientName: "Payee", recipientPhone: "+254700000000", createdAt: now, updatedAt: now,
     txs: [{ step: "anchor.payment.pending", hash: "0x" }, { step: "anchor.payment.sent", hash: H }],
     pickup: { ...pickup, anchorPaymentHash: H },
   } as any);
   // Before anchor.payment.sent existed, the pickup was the only record of the hash.
   await store.addTransfer({
-    id: "t_anchor_legacy", userId: "u_live", quoteId: "q", rail: "cash", state: "PAYOUT_READY", sendEur: 10, receiveKes: 1000,
+    id: "t_anchor_legacy", userId: "u_live", quoteId: "q_t_anchor_legacy", rail: "cash", state: "PAYOUT_READY", sendEur: 10, receiveKes: 1000,
     recipientName: "Payee", recipientPhone: "+254700000000", createdAt: now, updatedAt: now,
     txs: [{ step: "bridge.xyz.deposit.transfer", hash: "0x33" }],
     pickup: { ...pickup, anchorPaymentHash: H2 },
@@ -207,7 +207,7 @@ await check("a pickup hash that differs from the recorded send is still shown", 
   const H = "ef".repeat(32);
   const H3 = "12".repeat(32);
   await store.addTransfer({
-    id: "t_anchor_differs", userId: "u_live", quoteId: "q", rail: "cash", state: "MANUAL_REVIEW", sendEur: 10, receiveKes: 1000,
+    id: "t_anchor_differs", userId: "u_live", quoteId: "q_t_anchor_differs", rail: "cash", state: "MANUAL_REVIEW", sendEur: 10, receiveKes: 1000,
     recipientName: "Payee", recipientPhone: "+254700000000", createdAt: now, updatedAt: now,
     txs: [{ step: "anchor.payment.sent", hash: H }],
     pickup: { referenceCode: "R1", provider: "anchor:test", status: "PENDING", anchorTransactionId: "anchor-tx", anchorPaymentHash: H3 },

@@ -72,6 +72,17 @@ export const DATABASE_CA = process.env.DATABASE_CA || undefined;
 if (STORE_BACKEND === "postgres") {
   if (!DATABASE_URL) throw new Error("STORE_BACKEND=postgres needs DATABASE_URL");
 }
+/**
+ * `DATABASE_URL=pglite:memory` or `pglite:<dir>`: Postgres 17 compiled to
+ * WASM, in this process, migrated on open (store.ts). For `npm run dev`,
+ * a local `npm run api` and the offline suites only: refused under
+ * NODE_ENV=production, which every hosted deployment runs, where the
+ * database is a cluster with backups.
+ */
+export const DATABASE_IS_PGLITE = DATABASE_URL.startsWith("pglite:");
+if (DATABASE_IS_PGLITE && process.env.NODE_ENV === "production") {
+  throw new Error("DATABASE_URL=pglite: is for local development and tests, never NODE_ENV=production");
+}
 export const USING_LOCAL_API_HOST = API_HOST === "127.0.0.1" || API_HOST === "localhost" || API_HOST === "::1";
 
 /**

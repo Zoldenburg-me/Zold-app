@@ -23,7 +23,6 @@ import { freePort } from "./_free-port.js";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
-import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -378,8 +377,8 @@ try {
   );
 
   console.log("2/3 API with a stub Monerium OAuth client…");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
-  bg(process.execPath, [bin("tsx"), "services/api/src/server.ts"], {
+  // In this process, so the suite reads the API's own store (PGlite in memory).
+  Object.assign(process.env, {
     TRANSF_API_PORT: String(API_PORT),
     TRANSF_RPC_URL: RPC_URL,
     PORT: String(API_PORT),
@@ -405,6 +404,8 @@ try {
     KYC_AUTO_APPROVE: "0", // the connect path is for pending users
     MG_ANCHOR_DOMAIN: "",
   });
+  await import("../services/api/src/server.js");
+  const { storedText } = await import("./_stored-text.js");
   for (const s = Date.now(); Date.now() - s < 30_000; ) {
     try { if ((await fetch(`${API}/api/health`)).ok) break; } catch {}
     await new Promise((r) => setTimeout(r, 300));
@@ -485,7 +486,7 @@ try {
   });
 
   await t("tokens are encrypted at rest — plaintext never touches db.json", async () => {
-    const db = readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
+    const db = await storedText();
     assert.ok(!db.includes(ACCESS_TOKEN), "access token found in plaintext in db.json");
     assert.ok(!db.includes(REFRESH_TOKEN), "refresh token found in plaintext in db.json");
     const m = JSON.parse(db).users.find((u: any) => u.id === userId).monerium;
@@ -559,7 +560,7 @@ try {
     assert.notEqual(r.data.iban, EXISTING_IBAN, "the user's existing IBAN must never be silently moved");
     assert.equal(r.data.funding.status, "iban_pending");
     assert.equal(r.data.kycStatus, "pending", "a requested IBAN is not an issued one");
-    const db = readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
+    const db = await storedText();
     assert.ok(!db.includes("privateKey"), "activation must not require storing user private key material");
   });
 
@@ -592,7 +593,7 @@ try {
     const r = await call(`/api/users/${userId}/monerium/connect`, { stepUp }, "DELETE");
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(r.data.monerium, undefined);
-    const db = readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
+    const db = await storedText();
     assert.ok(!db.includes("accessTokenEnc"), "encrypted tokens should be dropped on disconnect");
   });
 
@@ -800,3 +801,5 @@ try {
   for (const c of children) c.kill();
   stub.close();
 }
+// The API listens in this process.
+process.exit();

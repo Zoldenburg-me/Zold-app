@@ -47,20 +47,23 @@ const check = async (label: string, fn: () => unknown | Promise<unknown>) => {
 };
 
 const mkUser = async (over: any = {}) => {
+  const id = `u-${Math.random().toString(16).slice(2)}`;
   const u: any = {
-    id: `u-${Math.random().toString(16).slice(2)}`,
+    id,
     name: "Zoldenburg UG", country: "DE", kycStatus: "approved",
     address: "0x1111111111111111111111111111111111111111",
     wallet: { type: "candide-safe", deployed: true },
     // safeDebitBlocker requires an ACTIVE passkey Safe at the user's own
     // address — the same check the send path uses, so a deposit cannot be
     // marked ready for a signature the account cannot produce.
-    passkey: { credentialId: "cred-1", publicKey: { x: "0x1", y: "0x2" } },
+    passkey: { credentialId: `cred-${id}`, publicKey: { x: "0x1", y: "0x2" } },
     passkeySafe: { status: "active", address: "0x1111111111111111111111111111111111111111" },
     createdAt: new Date().toISOString(),
-    paymentPage: { handle: "zold", autoConvert: true, settlementAsset: "EURE" },
+    paymentPage: { handle: `zold-${id.slice(2)}`, autoConvert: true, settlementAsset: "EURE" },
     ...over,
   };
+  // A handle names one page: each fixture user gets its own.
+  if (u.paymentPage) u.paymentPage = { ...u.paymentPage, handle: `zold-${id.slice(2)}` };
   await store.addUser(u);
   return u;
 };

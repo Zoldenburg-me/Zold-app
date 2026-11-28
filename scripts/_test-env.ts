@@ -79,6 +79,16 @@ process.env.DOCUMENT_RATE_LIMIT_PER_MIN = "1000";
 process.env.KYC_AUTO_APPROVE = "1";
 
 /**
+ * The store: PGlite in this process, empty at every start
+ * (services/api/src/store.ts openPglite). Set, never inherited: a
+ * DATABASE_URL in the shell or .env names a real database, and suites write.
+ * check:pg (store-pg-test.ts) hands its scratch database in as
+ * ZOLD_TEST_DATABASE_URL.
+ */
+process.env.STORE_BACKEND = "postgres";
+process.env.DATABASE_URL = process.env.ZOLD_TEST_DATABASE_URL || "pglite:memory";
+
+/**
  * The data keys are the operator's (tier 3), so a harness never inherits them
  * from .env: each run gets fresh random ones, made here so no key-shaped
  * literal sits in source. A harness that tests their absence sets "".

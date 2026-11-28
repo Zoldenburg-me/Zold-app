@@ -207,12 +207,12 @@ try {
     assert.equal(await nameOf("u-alice"), "alice.zoldhq.com");
     assert.equal(await nameOf("u-bob"), "bob.zoldhq.com", "a page with a forwarder still names the Safe");
     for (const id of ["u-carol", "u-frank", "u-gina"]) assert.equal(await nameOf(id), undefined, `${id}: the gateway gives no answer, so Home shows no name`);
-    // A second account holding the same handle (claims refuse it; old data might not): the gateway
-    // finds the first, so the second is never shown a name that resolves to someone else.
-    await store.addUser({ id: "u-hank", name: "Hank", country: "DE", kycStatus: "approved", address: "0xcccccccccccccccccccccccccccccccccccccccc",
+    // A second account cannot hold the same handle: the database refuses it, so no
+    // account is shown a name that resolves to someone else.
+    await assert.rejects(store.addUser({ id: "u-hank", name: "Hank", country: "DE", kycStatus: "approved", address: "0xcccccccccccccccccccccccccccccccccccccccc",
       passkeySafe: safeOf("0xcccccccccccccccccccccccccccccccccccccccc"), createdAt: new Date().toISOString(),
-      paymentPage: { handle: "alice", depositAddress: PAGE, autoConvert: true, settlementAsset: "EURE" } } as any);
-    assert.equal(await nameOf("u-hank"), undefined, "a duplicate handle is not shown to the account the gateway would not answer for");
+      paymentPage: { handle: "alice", depositAddress: PAGE, autoConvert: true, settlementAsset: "EURE" } } as any), /users_page_handle/);
+    assert.equal(await store.findUser("u-hank"), undefined, "the refused duplicate is not stored");
     assert.equal(await nameOf("u-alice"), "alice.zoldhq.com");
     assert.equal(ensNameOf({ ...(await store.findUser("u-alice"))!, paymentPage: undefined }, "zoldhq.com"), null, "no page handle: no name");
     assert.equal(ensNameOf((await store.findUser("u-alice"))!, null), null, "no gateway on this deployment: no name");
@@ -415,18 +415,17 @@ try {
     assert.match(await run({ ...gateway, ENS_NAMES_LIVE: "true" }), /^throws: ENS_NAMES_LIVE must be 1 or 0/);
     // And the session: with the gateway on but the switch off, no ensName key at all.
     const api = path.join(path.dirname(cfg), "..");
-    const db = path.join(mkdtempSync(path.join(tmpdir(), "zold-ens-off-")), "db.json");
     const session = (await execFileAsync(tsx, ["-e", `(async () => {
       const { store, initStore } = await import(${JSON.stringify(path.join(api, "store.ts"))});
       const { publicUser } = await import(${JSON.stringify(path.join(api, "users", "public-user.ts"))});
       await initStore();
       const a = "0x1111111111111111111111111111111111111111";
-      store.addUser({ id: "u", name: "A", country: "DE", kycStatus: "approved", address: a, createdAt: new Date().toISOString(),
+      await store.addUser({ id: "u", name: "A", country: "DE", kycStatus: "approved", address: a, createdAt: new Date().toISOString(),
         passkeySafe: { address: a, status: "active", threshold: 1, passkeyPublicKey: { x: "0x1", y: "0x2" } },
         paymentPage: { handle: "alice", depositAddress: a, autoConvert: true, settlementAsset: "EURE" } });
-      console.log(JSON.stringify("ensName" in publicUser(store.findUser("u"))));
+      console.log(JSON.stringify("ensName" in (await publicUser(await store.findUser("u")))));
     })()`],
-      { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ENS_"))), ...gateway, TRANSF_DB_PATH: db }, encoding: "utf8" })).stdout.trim().split("\n").pop();
+      { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ENS_"))), ...gateway }, encoding: "utf8" })).stdout.trim().split("\n").pop();
     assert.equal(session, "false", "switch off: the session carries no ensName");
   });
 

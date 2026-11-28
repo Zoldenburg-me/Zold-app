@@ -96,7 +96,7 @@ async function serve(a: express.Express) {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
 }
 
-// ── JSON ──────────────────────────────────────────────────────────────────
+// ── The API store (PGlite) ───────────────────────────────────────────────────────────────
 {
   const { url, close } = await serve(app(store));
   try {
@@ -106,7 +106,7 @@ async function serve(a: express.Express) {
     assert.equal(r.headers.get("set-cookie"), null, "a cookie set inside the dropped transaction does not go out");
     assert.equal(r.headers.get("location"), null);
     assert.equal(r.headers.get("x-before"), "kept", "a header set before the transaction is restored, not removed");
-    console.log("ok - JSON: a send then a throw answers 500, without the headers set inside the transaction");
+    console.log("ok - the API store: a send then a throw answers 500, without the headers set inside the transaction");
 
     const nested = await fetch(`${url}/nested-then-throw`, { method: "POST" });
     assert.equal(nested.status, 500);
@@ -115,7 +115,7 @@ async function serve(a: express.Express) {
     const twice = await fetch(`${url}/twice`, { method: "POST" });
     assert.equal(twice.status, 500, "a second send inside one transaction fails it at once");
     assert.deepEqual(await twice.json(), { error: "internal" });
-    console.log("ok - JSON: a second send in one transaction fails at once");
+    console.log("ok - the API store: a second send in one transaction fails at once");
 
     const ok = await fetch(`${url}/commit`, { method: "POST" });
     assert.equal(ok.status, 201);
@@ -219,7 +219,8 @@ async function serve(a: express.Express) {
       const server = app.listen(0, "127.0.0.1", () => console.log("port " + server.address().port));
       `,
     ],
-    { cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, TRANSF_DB_PATH: path.join(dir, "db.json") } },
+    // The JSON backend zoldhq.com runs until its cut-over (docs/oracle-host.md "Testnet cut-over").
+    { cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, STORE_BACKEND: "json", TRANSF_DB_PATH: path.join(dir, "db.json") } },
   );
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));

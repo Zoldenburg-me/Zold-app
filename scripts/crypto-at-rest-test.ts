@@ -9,6 +9,8 @@
  */
 // Must be first: pins the chain and the test posture before config loads.
 import "./_local-chain.js";
+// The re-encrypt job (reencrypt-fields.ts) works on db.json: the JSON backend zoldhq.com runs until its cut-over (docs/oracle-host.md "Testnet cut-over").
+process.env.STORE_BACKEND = "json";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";

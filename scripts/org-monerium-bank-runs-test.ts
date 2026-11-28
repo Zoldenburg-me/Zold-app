@@ -38,7 +38,7 @@
  */
 import "./_test-env.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -53,6 +53,7 @@ process.env.TRANSF_RPC_URL = "http://127.0.0.1:9";
 process.env.MONERIUM_ORG_PAYOUTS = "on";
 
 const { initStore, store } = await import("../services/api/src/store.js");
+const { deferToCommit } = await import("../services/api/src/store/backend.js");
 const { resolveOrg } = await import("../services/api/src/routes/org-context.js");
 const { createDraftRoutes } = await import("../services/api/src/routes/business/drafts.js");
 const { createOrgMoneriumPayoutRoutes, clearPendingPayouts } = await import("../services/api/src/routes/business/org-monerium-payouts.js");
@@ -237,11 +238,12 @@ const run = async (id: string, p = "anna", tamper?: (body: any) => void | Promis
 };
 const payouts = async () => (await store.findAccount("acc_co"))!.moneriumPayouts ?? [];
 const draft = async (id: string) => (await call("GET", `/org_co/drafts/${id}`, "u_anna")).data.draft;
-/** Every write the run makes, checked against the file on disk right after
- *  it: what a process that stopped there would leave behind. */
-const onDisk = () => JSON.parse(readFileSync(DB, "utf8"));
-const halfWritten = (): string[] => {
-  const db = onDisk();
+/** Every write the run makes, checked against the store right after it:
+ *  what a process that stopped there would leave behind. */
+// One transaction: on PGlite's one connection no other commit lands between the reads.
+const onDisk = () => store.tx(async (t) => ({ accounts: await t.list("accounts"), drafts: await t.list("drafts") }));
+const halfWritten = async (): Promise<string[]> => {
+  const db: any = await onDisk();
   const rows = new Map<string, any>();
   for (const a of db.accounts ?? []) for (const p of a.moneriumPayouts ?? []) rows.set(p.id, p);
   const bad: string[] = [];
@@ -261,14 +263,17 @@ const watchWrites = () => {
   const seen: string[] = [];
   const names = ["claimDraftExecution", "appendDraftActivity", "updateDraft", "updateDraftFrom", "updateAccount"] as const;
   const saved = names.map((n) => [n, (store as any)[n]] as const);
+  const pending: Promise<void>[] = [];
+  const look = async (n: string) => { for (const b of await halfWritten()) seen.push(`after ${n}: ${b}`); };
   for (const [n, fn] of saved) {
     (store as any)[n] = async (...args: unknown[]) => {
       const out = await fn(...args);
-      for (const b of halfWritten()) seen.push(`after ${n}: ${b}`);
+      // Inside a store.tx nothing is written until its COMMIT: look then.
+      if (!deferToCommit(() => void pending.push(look(n)))) await look(n);
       return out;
     };
   }
-  return { seen, stop: () => { for (const [n, fn] of saved) (store as any)[n] = fn; } };
+  return { seen, stop: async () => { for (const [n, fn] of saved) (store as any)[n] = fn; await Promise.all(pending); } };
 };
 const nothingSent = async () => {
   assert.equal(mon.attempts, 0, "no order asked for");
@@ -653,7 +658,7 @@ try {
       mon.orders.ord_1 = { id: "ord_1", meta: { state: "processed", processedAt: "2026-11-26T09:00:00Z" } };
       mon.orders.ord_2 = { id: "ord_2", meta: { state: "rejected" } };
       await call("GET", "/org_co/monerium/payouts", "u_anna");
-    } finally { w.stop(); }
+    } finally { await w.stop(); }
     assert.deepEqual(w.seen, []);
     assert.deepEqual((await draft(id)).bankRun.lines.map((l: any) => l.state), ["sent", "failed", "unknown"]);
   });

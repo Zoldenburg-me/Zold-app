@@ -207,7 +207,7 @@ npm run check           # typecheck, contracts and every offline test suite
 | | `npm run dev` | `npm run api` |
 |---|---|---|
 | chain | local hardhat (31337) | `TRANSF_CHAIN_ID` (default 8453) |
-| database | `data/db.dev.json`, wiped every start | `data/db.json`, kept |
+| database | PGlite in memory, empty every start | `data/db.json` (the JSON default) or `DATABASE_URL=pglite:data/pglite`, kept |
 | passkey Safe deploy | not possible (no bundler/paymaster) | works |
 
 Sending a payment end to end needs `npm run api` against Base Sepolia or

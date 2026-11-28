@@ -5,14 +5,13 @@
 // Must be first: pins the chain/keys before config.js reads the environment.
 import "./_local-chain.js";
 /**
- * The local demo stack gets its own store, not the temp file tests use and
- * not data/db.json. `npm run dev` resets the database on every start, so
- * pointing it at the working file meant a dev restart could destroy a real
- * account — the same way a test run did.
+ * The store is PGlite in the API's memory (_test-env.ts sets
+ * DATABASE_URL=pglite:memory): every start is empty, as the fresh chain
+ * needs, and nothing touches a working database. TRANSF_DB_PATH places the
+ * data directory (the operator enrolment file) under data/.
  */
 process.env.TRANSF_DB_PATH = "data/db.dev.json";
 import { spawn, spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -53,9 +52,6 @@ const dep = spawnSync(process.execPath, [bin("tsx"), "scripts/deploy.ts"], {
   stdio: "inherit",
 });
 if (dep.status !== 0) process.exit(1);
-
-// A fresh chain each run means old demo users reference dead chain state.
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 
 console.log(`starting API on :${API_PORT}…`);
 const api = spawn(process.execPath, [bin("tsx"), "services/api/src/server.ts"], {

@@ -643,9 +643,8 @@ try {
         cwd: new URL("..", import.meta.url).pathname,
         env: {
           ...process.env,
-          STORE_BACKEND: "postgres",
-          // As the API runs: the application role, not the owner.
-          DATABASE_URL: urlAs(db),
+          // As the API runs: the application role, not the owner (_test-env.ts).
+          ZOLD_TEST_DATABASE_URL: urlAs(db),
           // As npm run check sets it: a local RPC nothing listens on.
           TRANSF_RPC_URL: process.env.TRANSF_RPC_URL ?? `http://127.0.0.1:${await freePort()}`,
           ...env,

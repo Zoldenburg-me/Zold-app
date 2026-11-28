@@ -28,7 +28,8 @@ import { freePort } from "./_free-port.js";
 import { createHmac } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
-import { rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newDevice, registerDevice } from "./device.js";
@@ -291,7 +292,11 @@ try {
   );
 
   console.log("2/3 API in sandbox mode against the stub…");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
+  // The API restarts below with another environment and must keep its
+  // rows: PGlite in a directory of its own (check:pg hands in a database).
+  if (process.env.DATABASE_URL === "pglite:memory") {
+    process.env.DATABASE_URL = `pglite:${path.join(mkdtempSync(path.join(tmpdir(), "zold-webhook-")), "pg")}`;
+  }
   await startApi({
     MONERIUM_CLIENT_ID: "stub",
     MONERIUM_CLIENT_SECRET: "stub",

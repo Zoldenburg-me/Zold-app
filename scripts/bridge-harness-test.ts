@@ -348,7 +348,7 @@ try {
   const orch = await import("../services/api/src/orchestrator.js");
   const { liquidityProvider } = await import("../services/api/src/liquidity.js");
   const { abis, addrs, deployerWallet, eur, orchestratorAddress, publicClient, usd, writeAndWait } = chain;
-  const dbm = await import("../services/api/src/store/db.js");
+  const { atTime } = await import("./_at-time.js");
   await initStore();
 
   const mint = (token: `0x${string}`, to: `0x${string}`, amount: bigint) =>
@@ -461,8 +461,7 @@ try {
     const execution: any = kind === "batch" ? { batch: { recipient: over.recipient ?? DEPOSIT, mode: "live" } } : {};
     await orch.executeTransfer((await store.findTransfer(id))!, user, auth, execution);
     // Two sweeps, as a restart would run them: neither may refund or resend.
-    dbm.db.transfers.find((x) => x.id === id)!.updatedAt = new Date(Date.now() - 11 * 60_000).toISOString();
-    dbm.persist();
+    await atTime(new Date(Date.now() - 11 * 60_000).toISOString(), () => store.updateTransfer(id, {}));
     await orch.sweepStrandedTransfers();
     await orch.sweepStrandedTransfers();
     const end = (await store.findTransfer(id))!;
@@ -652,11 +651,8 @@ try {
   async function row(label: string, state: string, txs: { step: string; hash: string }[], extra: Record<string, any>, expect: { state: string; refund: boolean }) {
     const { id, user } = await seed(extra.safeSwap ? "batch" : "plain");
     const old = new Date(Date.now() - 11 * 60_000).toISOString();
-    await store.updateTransfer(id, { state: state as any, txs, ...extra });
-    const t = dbm.db.transfers.find((x) => x.id === id)!;
-    t.updatedAt = old;
-    if (t.auth) t.auth.authorizedAt = old;
-    dbm.persist();
+    const auth = (await store.findTransfer(id))!.auth;
+    await atTime(old, () => store.updateTransfer(id, { state: state as any, txs, ...extra, ...(auth ? { auth: { ...auth, authorizedAt: old } } : {}) }));
     const safeBefore = await balance(addrs().eure, user.address);
     bridgeCalls.length = 0;
     await orch.sweepStrandedTransfers();

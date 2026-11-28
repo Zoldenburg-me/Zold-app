@@ -17,7 +17,6 @@
 import "./_local-chain.js";
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -33,6 +32,7 @@ const API = `http://127.0.0.1:${API_PORT}`;
 const bin = (name: string) => path.join(ROOT, "node_modules/.bin", name);
 
 const children: ChildProcess[] = [];
+let dbNow: () => Promise<any>;
 function spawnBg(cmd: string, args: string[]) {
   const c = spawn(cmd, args, { cwd: ROOT, stdio: "ignore",
     env: { ...process.env, MONERIUM_CLIENT_ID: "", MONERIUM_CLIENT_SECRET: "", MG_ANCHOR_DOMAIN: "" } });
@@ -94,8 +94,11 @@ try {
     { cwd: ROOT, stdio: "ignore" }).status, 0, "deploy failed");
 
   console.log("3/4 starting API…");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
-  spawnBg(process.execPath, [bin("tsx"), "services/api/src/server.ts"]);
+  // In this process, so the suite reads the API's own store (PGlite in memory).
+  Object.assign(process.env, { MONERIUM_CLIENT_ID: "", MONERIUM_CLIENT_SECRET: "", MG_ANCHOR_DOMAIN: "" });
+  await import("../services/api/src/server.js");
+  const { storedText } = await import("./_stored-text.js");
+  dbNow = async () => JSON.parse(await storedText());
   await waitFor(`${API}/api/health`);
 
   console.log("4/4 driving signup…\n");
@@ -107,11 +110,11 @@ try {
     citizenships: ["DE"], accountType: "individual",
     usAnswers: { ...NO_US, usCitizen: true },
   });
-  await check("a US citizen resident in Germany is refused at signup", () => {
+  await check("a US citizen resident in Germany is refused at signup", async () => {
     assert.equal(usPerson.status, 403);
     assert.equal(usPerson.data.code, "BLOCKED_US");
   });
-  await check("the refusal says what Zold cannot offer, not which rule fired", () => {
+  await check("the refusal says what Zold cannot offer, not which rule fired", async () => {
     assert.equal(usPerson.data.error, "Zold is not available to US persons.");
     const body = JSON.stringify(usPerson.data);
     for (const leak of ["reasonCode", "us_answer_citizen", "Monerium", "citizenship"]) {
@@ -122,7 +125,7 @@ try {
   const sanctioned = await signup({
     name: "S", email: "s@example.com", country: "DE", citizenships: ["RU"], accountType: "individual", usAnswers: NO_US,
   });
-  await check("a sanctioned citizenship is refused with the country wording", () => {
+  await check("a sanctioned citizenship is refused with the country wording", async () => {
     assert.equal(sanctioned.status, 403);
     assert.equal(sanctioned.data.code, "BLOCKED_SANCTIONED");
   });
@@ -130,7 +133,7 @@ try {
   const denied = await signup({
     name: "D", email: "d@example.com", country: "MM", citizenships: ["MM"], accountType: "individual", usAnswers: NO_US,
   });
-  await check("a residence on the wallet deny list is UNSUPPORTED and is never called sanctioned", () => {
+  await check("a residence on the wallet deny list is UNSUPPORTED and is never called sanctioned", async () => {
     assert.equal(denied.status, 403);
     assert.equal(denied.data.code, "BLOCKED_UNSUPPORTED");
     assert.ok(!/sanction/i.test(JSON.stringify(denied.data)), "must not imply a sanction");
@@ -146,12 +149,12 @@ try {
     citizenships: ["DE", "IN"], accountType: "individual", usAnswers: NO_US,
     consents: [{ kind: "zold_terms" }, { kind: "partner_share", partner: "Monerium + Gnosis Pay" }],
   });
-  await check("an Indian citizen resident in Germany gets the full path", () => {
+  await check("an Indian citizen resident in Germany gets the full path", async () => {
     assert.equal(de.status, 201);
     assert.equal(de.data.segment.value, "EU_FULL");
     assert.ok(de.data.segment.capabilities.includes("card"));
   });
-  await check("the client is given capabilities but NOT the rule that produced them", () => {
+  await check("the client is given capabilities but NOT the rule that produced them", async () => {
     assert.equal(de.data.segment.reasonCode, undefined);
     assert.equal(de.data.usPersonAnswers, undefined, "raw US answers must not be echoed back");
   });
@@ -160,7 +163,7 @@ try {
     name: "Ravi", country: "IN", email: "ravi@example.com",
     citizenships: ["IN"], accountType: "individual", usAnswers: NO_US,
   });
-  await check("an Indian resident is IN_COLLECTIONS and is told the path is gated", () => {
+  await check("an Indian resident is IN_COLLECTIONS and is told the path is gated", async () => {
     assert.equal(inUser.status, 201);
     assert.equal(inUser.data.segment.value, "IN_COLLECTIONS");
     assert.deepEqual([...inUser.data.segment.capabilities].sort(), ["onchain_balance", "safe", "xflow_collections"]);
@@ -170,7 +173,7 @@ try {
   const nigerian = await signup({
     name: "N", email: "n@example.com", country: "NG", citizenships: ["NG"], accountType: "individual", usAnswers: NO_US,
   });
-  await check("a Nigerian resident gets a wallet-only account", () => {
+  await check("a Nigerian resident gets a wallet-only account", async () => {
     assert.equal(nigerian.status, 201, JSON.stringify(nigerian.data));
     assert.equal(nigerian.data.segment.value, "WALLET_ONLY");
     assert.deepEqual([...nigerian.data.segment.capabilities].sort(), ["onchain_balance", "safe"]);
@@ -179,7 +182,7 @@ try {
   const br = await signup({
     name: "Ana", email: "ana@example.com", country: "BR", citizenships: ["BR"], accountType: "individual", usAnswers: NO_US,
   });
-  await check("a Brazilian resident gets an account with no card", () => {
+  await check("a Brazilian resident gets an account with no card", async () => {
     assert.equal(br.data.segment.value, "ONCHAIN_NO_CARD");
     assert.ok(!br.data.segment.capabilities.includes("card"));
   });
@@ -187,51 +190,50 @@ try {
   const noCit = await signup({
     name: "Lea", email: "lea@example.com", country: "FR", accountType: "individual", usAnswers: NO_US,
   });
-  await check("a signup that declares no citizenship is screened on residence", () => {
+  await check("a signup that declares no citizenship is screened on residence", async () => {
     assert.equal(noCit.status, 201);
     assert.equal(noCit.data.segment.value, "EU_FULL");
   });
-  await check("an undeclared citizenship is not recorded as the residence", () => {
-    const row = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8"))
+  await check("an undeclared citizenship is not recorded as the residence", async () => {
+    const row = (await dbNow())
       .users.find((u: any) => u.id === noCit.data.id);
     assert.ok(row, "user row written");
     assert.equal(row.citizenships, undefined);
   });
 
   // The list comes from an anonymous body and is kept on the row (and in the
-  // audit row on a refusal), and every write rewrites the whole database file.
-  const dbNow = () => JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8"));
+  // audit row on a refusal).
   const padded = await signup({
     name: "P", email: "padded@example.com", country: "DE", citizenships: Array(2000).fill("DE"), accountType: "individual", usAnswers: NO_US,
   });
-  await check("a padded citizenships list keeps one entry per country", () => {
+  await check("a padded citizenships list keeps one entry per country", async () => {
     assert.equal(padded.status, 201, JSON.stringify(padded.data));
-    assert.deepEqual(dbNow().users.find((u: any) => u.id === padded.data.id)?.citizenships, ["DE"]);
+    assert.deepEqual((await dbNow()).users.find((u: any) => u.id === padded.data.id)?.citizenships, ["DE"]);
   });
   const paddedBlocked = await signup({
     name: "Q", email: "padded-ru@example.com", country: "DE", citizenships: [...Array(2000).fill("DE"), "RU"], accountType: "individual", usAnswers: NO_US,
   });
-  await check("padding does not hide a sanctioned citizenship, and the refusal's audit row is not padded", () => {
+  await check("padding does not hide a sanctioned citizenship, and the refusal's audit row is not padded", async () => {
     assert.equal(paddedBlocked.status, 403);
     assert.equal(paddedBlocked.data.code, "BLOCKED_SANCTIONED");
-    const last = dbNow().audit.filter((a: any) => a.kind === "segment.decided").at(-1);
+    const last = (await dbNow()).audit.filter((a: any) => a.kind === "segment.decided").at(-1);
     assert.deepEqual(last?.data?.citizenships, ["DE", "RU"]);
   });
-  const auditBefore = dbNow().audit.length;
+  const auditBefore = (await dbNow()).audit.length;
   const tooMany = await signup({
     name: "M", email: "many@example.com", country: "DE", accountType: "individual", usAnswers: NO_US,
     citizenships: ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "GR", "HU", "IE", "IT", "LV"],
   });
-  await check("more distinct citizenships than anyone holds is refused, and nothing is kept", () => {
+  await check("more distinct citizenships than anyone holds is refused, and nothing is kept", async () => {
     assert.equal(tooMany.status, 400, JSON.stringify(tooMany.data));
-    const db = dbNow();
+    const db = (await dbNow());
     assert.ok(!db.users.some((u: any) => u.email === "many@example.com"));
     assert.equal(db.audit.length, auditBefore);
   });
   const sanctionedResidence = await signup({
     name: "R", email: "r@example.com", country: "RU", accountType: "individual", usAnswers: NO_US,
   });
-  await check("a sanctioned residence is still refused with no citizenship declared", () => {
+  await check("a sanctioned residence is still refused with no citizenship declared", async () => {
     assert.equal(sanctionedResidence.status, 403);
     assert.equal(sanctionedResidence.data.code, "BLOCKED_SANCTIONED");
   });
@@ -242,7 +244,7 @@ try {
     name: "Forger", email: "forger@example.com", country: "IN", citizenships: ["IN"], accountType: "individual",
     usAnswers: NO_US, segment: { value: "EU_FULL" },
   });
-  await check("a segment in the signup body is ignored", () => {
+  await check("a segment in the signup body is ignored", async () => {
     assert.equal(forged.data.segment.value, "IN_COLLECTIONS");
   });
 
@@ -254,7 +256,7 @@ try {
   const quote = await call("POST", "/api/quotes", {
     token: inToken, body: { userId: inId, sendEur: 50, rail: "sepa" },
   });
-  await check("an IN_COLLECTIONS account cannot get a SEPA quote — refused 403 in the route", () => {
+  await check("an IN_COLLECTIONS account cannot get a SEPA quote — refused 403 in the route", async () => {
     assert.equal(quote.status, 403);
     assert.equal(quote.data.code, "CAPABILITY_UNAVAILABLE");
     assert.equal(quote.data.capability, "monerium");
@@ -263,31 +265,31 @@ try {
   const ngQuote = await call("POST", "/api/quotes", {
     token: nigerian.data.sessionToken, body: { userId: nigerian.data.id, sendEur: 50, rail: "sepa" },
   });
-  await check("a WALLET_ONLY account cannot get a SEPA quote", () => {
+  await check("a WALLET_ONLY account cannot get a SEPA quote", async () => {
     assert.equal(ngQuote.status, 403);
     assert.equal(ngQuote.data.capability, "monerium");
   });
 
   const safe = await call("POST", `/api/users/${inId}/passkey-safe/deployment`, { token: inToken });
-  await check("an IN_COLLECTIONS account is not refused a Safe by the capability guard", () => {
+  await check("an IN_COLLECTIONS account is not refused a Safe by the capability guard", async () => {
     // It may still fail for passkey reasons; the guard is what changed.
     assert.notEqual(safe.data.code, "CAPABILITY_UNAVAILABLE");
   });
 
   const ngMon = await call("POST", `/api/users/${nigerian.data.id}/monerium/connect/start`, { token: nigerian.data.sessionToken });
-  await check("a WALLET_ONLY account cannot reach Monerium", () => {
+  await check("a WALLET_ONLY account cannot reach Monerium", async () => {
     assert.equal(ngMon.status, 403);
     assert.equal(ngMon.data.capability, "monerium");
   });
 
   const mon = await call("POST", `/api/users/${inId}/monerium/connect/start`, { token: inToken });
-  await check("an IN_COLLECTIONS account cannot reach Monerium", () => {
+  await check("an IN_COLLECTIONS account cannot reach Monerium", async () => {
     assert.equal(mon.status, 403);
     assert.equal(mon.data.capability, "monerium");
   });
 
   const gp = await call("GET", "/api/gnosis-pay/config", { token: inToken });
-  await check("an IN_COLLECTIONS account cannot reach Gnosis Pay", () => {
+  await check("an IN_COLLECTIONS account cannot reach Gnosis Pay", async () => {
     assert.equal(gp.status, 403);
     assert.equal(gp.data.capability, "gnosis_pay");
   });
@@ -295,7 +297,7 @@ try {
   const euQuote = await call("POST", "/api/quotes", {
     token: de.data.sessionToken, body: { userId: de.data.id, sendEur: 50, rail: "sepa" },
   });
-  await check("the same call from an EU_FULL account is NOT blocked by the guard", () => {
+  await check("the same call from an EU_FULL account is NOT blocked by the guard", async () => {
     // It may still fail later for balance or Safe reasons; what matters is that
     // it is not the capability guard refusing it.
     assert.notEqual(euQuote.data.code, "CAPABILITY_UNAVAILABLE");
@@ -304,7 +306,7 @@ try {
   console.log("\nA signup with no country is decided later, from Home");
 
   const late = await signup({ name: "Late", email: "late@example.com", accountType: "company", companyName: "Late GmbH", consents: [{ kind: "zold_terms" }] });
-  await check("it opens with its own Safe and nothing else", () => {
+  await check("it opens with its own Safe and nothing else", async () => {
     assert.equal(late.status, 201, JSON.stringify(late.data));
     assert.equal(late.data.segment.value, "UNDECIDED");
     assert.deepEqual(late.data.segment.capabilities, ["safe"]);
@@ -313,18 +315,18 @@ try {
   });
   const lateTok: string = late.data.sessionToken, lateId: string = late.data.id;
   const lateMon = await call("POST", `/api/users/${lateId}/monerium/connect/start`, { token: lateTok });
-  await check("an UNDECIDED account cannot reach Monerium", () => {
+  await check("an UNDECIDED account cannot reach Monerium", async () => {
     assert.equal(lateMon.status, 403);
     assert.equal(lateMon.data.capability, "monerium");
   });
   const lateHandle = await call("POST", `/api/users/${lateId}/handle`, { token: lateTok, body: { handle: "late-gmbh" } });
-  await check("an UNDECIDED account cannot open a payment page", () => {
+  await check("an UNDECIDED account cannot open a payment page", async () => {
     assert.equal(lateHandle.status, 403);
     assert.equal(lateHandle.data.capability, "onchain_balance");
   });
   const orgBody = { type: "business", entity: "company", name: "Late GmbH", country: "DE" };
   const lateOrg = await call("POST", "/api/orgs", { token: lateTok, body: orgBody });
-  await check("an UNDECIDED login cannot create an organisation", () => {
+  await check("an UNDECIDED login cannot create an organisation", async () => {
     assert.equal(lateOrg.status, 403);
     assert.equal(lateOrg.data.code, "RESIDENCE_NEEDED");
   });
@@ -338,20 +340,20 @@ try {
     assert.equal((await residence(lateTok, lateId, { country: "DE", usAnswers: { usPerson: false } })).status, 400);
   });
   const lateUs = await residence(lateTok, lateId, { country: "DE", usAnswers: { usPerson: true, companyUsNexus: false } });
-  await check("a US person is refused there too, audited, and the account stays undecided", () => {
+  await check("a US person is refused there too, audited, and the account stays undecided", async () => {
     assert.equal(lateUs.status, 403);
     assert.equal(lateUs.data.code, "BLOCKED_US");
-    const db = dbNow();
+    const db = (await dbNow());
     assert.equal(db.users.find((u: any) => u.id === lateId).segment.value, "UNDECIDED");
     const row = db.audit.filter((a: any) => a.kind === "segment.decided").at(-1);
     assert.equal(row.data.outcome, "refused_at_residence");
   });
   const lateOk = await residence(lateTok, lateId, { country: "DE", usAnswers: { usPerson: false, companyUsNexus: false }, segment: { value: "EU_FULL" }, softSignals: { usPhoneCode: true } });
-  await check("a German resident is decided EU_FULL, with the answers on the row", () => {
+  await check("a German resident is decided EU_FULL, with the answers on the row", async () => {
     assert.equal(lateOk.status, 200, JSON.stringify(lateOk.data));
     assert.equal(lateOk.data.segment.value, "EU_FULL");
     assert.equal(lateOk.data.country, "DE");
-    const row = dbNow().users.find((u: any) => u.id === lateId);
+    const row = (await dbNow()).users.find((u: any) => u.id === lateId);
     assert.equal(row.usPersonAnswers.length, 1);
     assert.equal(row.softSignals, undefined, "soft signals are not the client's to raise here");
   });
@@ -371,3 +373,5 @@ try {
   for (const c of children) { try { c.kill("SIGTERM"); } catch {} }
   await sleep(400);
 }
+// The API listens in this process.
+process.exit();

@@ -8,6 +8,8 @@
  */
 // Must be first: pins chain, keys and a throwaway database.
 import "./_local-chain.js";
+// A db.json for the importer, written by the JSON backend zoldhq.com runs until its cut-over (docs/oracle-host.md "Testnet cut-over").
+process.env.STORE_BACKEND = "json";
 
 const out = process.argv[2];
 if (!out) throw new Error("usage: _import-fixture.ts <out/db.json>");

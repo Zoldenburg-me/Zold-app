@@ -165,7 +165,9 @@ await check("payers and admins queue; a viewer cannot; a personal org cannot", a
   reset();
   assert.equal((await queue("payer")).state, "PENDING");
   assert.equal((await queue("admin")).state, "PENDING");
-  await store.addMember({ id: "m_viewer", orgId: "org_1", userId: "u_dora", email: "", role: "viewer", status: "active", invitedAt: now, acceptedAt: now } as any);
+  // A user of their own: one person has one live membership per org.
+  await store.addUser({ id: "u_viewer", name: "Vera", country: "DE", kycStatus: "approved", address: `0x${randomBytes(20).toString("hex")}`, createdAt: now } as any);
+  await store.addMember({ id: "m_viewer", orgId: "org_1", userId: "u_viewer", email: "", role: "viewer", status: "active", invitedAt: now, acceptedAt: now } as any);
   await assert.rejects(async () => await queueSafeOp({ org: await org(), member: (await store.findMember("m_viewer"))!, safeAddress: SAFE, kind: "payment", summary: "x", prepared: preparedFor(0n) }),
     (e: any) => e.code === "CANNOT_QUEUE");
   await store.addOrganisation({ id: "org_p", type: "personal", name: "Me", plan: "free", reporting: {}, verifications: {}, createdAt: now, updatedAt: now } as any);

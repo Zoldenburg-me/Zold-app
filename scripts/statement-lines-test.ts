@@ -413,7 +413,7 @@ await initStore();
 const now = new Date().toISOString();
 const user: any = { id: "u_1", name: "Zoldenburg UG", country: "DE", kycStatus: "approved", address: SAFE, createdAt: "2026-01-01T00:00:00.000Z", passkey: { credentialId: "c" }, passkeySafe: { status: "active", address: SAFE } };
 await store.addUser(user);
-await store.addUser({ ...user, id: "u_orphan", address: `0x${"cc".repeat(20)}` });
+await store.addUser({ ...user, id: "u_orphan", passkey: { credentialId: "c_u_orphan" }, address: `0x${"cc".repeat(20)}` });
 await store.addOrganisation({ id: "org_1", type: "business", name: "Zoldenburg UG", plan: "business", reporting: { currency: "EUR", timeZone: "Europe/Berlin", costBasisMethod: "FIFO" }, verifications: {}, createdAt: now, updatedAt: now });
 await store.addAccount({ id: "acc_1", orgId: "org_1", currency: "EUR", label: "EUR", status: "active", provider: "monerium", identifier: { iban: "EE382200221020145685" }, address: SAFE, backingUserId: "u_1", createdAt: now, updatedAt: now });
 await store.addCryptoDeposit(usdcDeposit({ paymentRequestId: undefined }) as any);
@@ -425,7 +425,7 @@ await check("the writer maps a user to the org whose EUR account their Safe back
 });
 
 await check("a Safe connected to a company books there, from when its books start; a Zold-deployed Safe from its creation", async () => {
-  await store.addUser({ ...user, id: "u_both", address: `0x${"dd".repeat(20)}`, passkeySafe: { ...user.passkeySafe, createdAt: "2026-09-01T00:00:00.000Z" } });
+  await store.addUser({ ...user, id: "u_both", passkey: { credentialId: "c_u_both" }, address: `0x${"dd".repeat(20)}`, passkeySafe: { ...user.passkeySafe, createdAt: "2026-09-01T00:00:00.000Z" } });
   await store.addOrganisation({ id: "org_p", type: "personal", name: "Me", plan: "starter", reporting: { currency: "EUR", timeZone: "Europe/Berlin", costBasisMethod: "FIFO" }, verifications: {}, createdAt: now, updatedAt: now });
   await store.addOrganisation({ id: "org_b", type: "business", name: "Co", plan: "business", reporting: { currency: "EUR", timeZone: "Europe/Berlin", costBasisMethod: "FIFO" }, verifications: {}, createdAt: now, updatedAt: now });
   await store.addAccount({ id: "acc_p", orgId: "org_p", currency: "EUR", label: "EUR", status: "active", provider: "monerium", identifier: {}, address: `0x${"dd".repeat(20)}`, backingUserId: "u_both", createdAt: now, updatedAt: now });
@@ -442,7 +442,7 @@ await check("an imported Safe's books start when it got its IBAN here, else at t
   const imp = { ...base, passkeySafe: { ...base.passkeySafe, importedAt: "2026-05-01T00:00:00.000Z" } };
   assert.equal(safeBooksStart(imp), "2026-05-01T00:00:00.000Z", "imported, no IBAN: from the import");
   assert.equal(safeBooksStart({ ...imp, ibanSince: "2026-06-01T00:00:00.000Z" }), "2026-06-01T00:00:00.000Z", "imported: from the IBAN");
-  await store.addUser({ ...user, id: "u_iban", address: `0x${"ee".repeat(20)}`, iban: "" } as any);
+  await store.addUser({ ...user, id: "u_iban", passkey: { credentialId: "c_u_iban" }, address: `0x${"ee".repeat(20)}`, iban: "" } as any);
   assert.equal((await store.findUser("u_iban"))!.ibanSince, undefined);
   await store.updateUser("u_iban", { iban: "EE382200221020145685" });
   const first = (await store.findUser("u_iban"))!.ibanSince;
@@ -452,7 +452,7 @@ await check("an imported Safe's books start when it got its IBAN here, else at t
 });
 
 await check("lines from before the Safe's books start are not written", async () => {
-  await store.addUser({ ...user, id: "u_imp", address: SAFE2, passkeySafe: { ...user.passkeySafe, address: SAFE2, importedAt: "2026-09-10T09:59:00.000Z" } });
+  await store.addUser({ ...user, id: "u_imp", passkey: { credentialId: "c_u_imp" }, address: SAFE2, passkeySafe: { ...user.passkeySafe, address: SAFE2, importedAt: "2026-09-10T09:59:00.000Z" } });
   await store.addOrganisation({ id: "org_imp", type: "business", name: "Imp", plan: "business", reporting: { currency: "EUR", timeZone: "Europe/Berlin", costBasisMethod: "FIFO" }, verifications: {}, createdAt: now, updatedAt: now });
   await store.addAccount({ id: "acc_imp", orgId: "org_imp", currency: "EUR", label: "EUR", status: "active", provider: "monerium", identifier: {}, address: SAFE2, backingUserId: "u_imp", backedSince: "2026-09-10T10:03:00.000Z", createdAt: now, updatedAt: now });
   await store.addCryptoDeposit(usdcDeposit({ id: "d-old", userId: "u_imp", txHash: H(40), paymentRequestId: undefined }) as any);

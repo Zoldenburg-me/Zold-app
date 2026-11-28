@@ -64,8 +64,6 @@ const thirdJwt = await accessJwt({ email: "third@example.com" });
 
 const express = (await import("express")).default;
 const { initStore, store } = await import("../services/api/src/store.js");
-// The live rows, for arranging state no store method writes (store/db.ts).
-const dbm = await import("../services/api/src/store/db.js");
 const { createOperatorGate } = await import("../services/api/src/operators/gate.js");
 const { createOperatorAuthRouter } = await import("../services/api/src/routes/operator-auth.js");
 const { createAdminRouter } = await import("../services/api/src/routes/admin.js");
@@ -496,15 +494,26 @@ await check("a session ends when idle for thirty minutes, after eight hours, or 
     const c = await req("POST", "/api/admin/auth/login/challenge", {});
     return (await req("POST", "/api/admin/auth/login", await kit.passkey.assert(c.body.challenge, ADMIN, "admin.test"))).body.sessionToken as string;
   };
+  // Idle and expiry by moving the clock the session check reads (Date.now);
+  // revocation through the store, as sign-out does.
+  const realNow = Date.now;
+  const later = (ms: number) => async () => { Date.now = () => realNow() + ms; };
   for (const [why, change] of [
-    ["idle", (x: any) => { x.lastUsedAt = new Date(Date.now() - 31 * 60_000).toISOString(); }],
-    ["past eight hours", (x: any) => { x.expiresAt = new Date(Date.now() - 1000).toISOString(); }],
-    ["revoked", (x: any) => { x.revokedAt = new Date().toISOString(); }],
+    ["idle", later(31 * 60_000)],
+    ["past eight hours", later(8 * 60 * 60_000 + 1000)],
+    ["revoked", async (token: string) => { await store.revokeOperatorSession((await store.findOperatorSessionByTokenHash(tokenHash(token)))!.id); }],
   ] as const) {
     const token = await signIn();
     assert.equal((await req("GET", "/api/admin/users", undefined, { authorization: `Bearer ${token}` })).status, 200, why);
-    change(dbm.db.operatorSessions.find((x) => x.tokenHash === tokenHash(token)));
-    assert.equal((await req("GET", "/api/admin/users", undefined, { authorization: `Bearer ${token}` })).status, 401, why);
+    await change(token);
+    try {
+      // A fresh Access token at the moved clock: only the session is old.
+      const r = await req("GET", "/api/admin/users", undefined, { authorization: `Bearer ${token}`, "cf-access-jwt-assertion": await accessJwt() });
+      assert.equal(r.status, 401, why);
+      assert.match(JSON.stringify(r.body), /operator session expired/, why);
+    } finally {
+      Date.now = realNow;
+    }
   }
 });
 await check("a new enrolment for an operator's email adds a passkey to that operator; a disabled operator enrols nothing", async () => {

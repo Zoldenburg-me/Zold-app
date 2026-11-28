@@ -46,7 +46,7 @@ const transfer = {
   updatedAt: now,
 };
 
-await store.addTransfer({ ...transfer, id: "t-claim", auth: { ...terms } });
+await store.addTransfer({ ...transfer, id: "t-claim", quoteId: "q-t-claim", auth: { ...terms } });
 
 // 1. The race: both callers arrive before either has awaited anything.
 const first = await store.claimAuthorization("t-claim");
@@ -57,12 +57,12 @@ assert.ok((await store.findTransfer("t-claim"))!.auth!.authorizedAt, "the claim 
 console.log("1. concurrent authorize submissions: one claims, the other is refused");
 
 // 2. Replay after the transfer has moved on is refused too.
-await store.addTransfer({ ...transfer, id: "t-debited", state: "DEBITED", auth: { ...terms } });
+await store.addTransfer({ ...transfer, id: "t-debited", quoteId: "q-t-debited", state: "DEBITED", auth: { ...terms } });
 assert.equal(await store.claimAuthorization("t-debited"), false, "only a CREATED transfer can be claimed");
 console.log("2. a transfer past CREATED cannot be authorized again");
 
 // 3. Nothing to claim without terms, or without a transfer.
-await store.addTransfer({ ...transfer, id: "t-no-terms" });
+await store.addTransfer({ ...transfer, id: "t-no-terms", quoteId: "q-t-no-terms" });
 assert.equal(await store.claimAuthorization("t-no-terms"), false, "no terms means nothing was authorized");
 assert.equal(await store.claimAuthorization("t-missing"), false, "unknown transfer");
 console.log("3. missing terms / unknown transfer are refused rather than thrown");

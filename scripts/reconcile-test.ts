@@ -14,7 +14,6 @@ import assert from "node:assert/strict";
 import { freePort } from "./_free-port.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
-import { rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newDevice, registerDevice } from "./device.js";
@@ -86,12 +85,9 @@ const issueOrder = (id: string, address: string, amount: string) => ({
 let reconcileFn: (() => Promise<any>) | null = null;
 async function runReconcile() {
   if (!reconcileFn) {
-    const store = await import(`${ROOT}/services/api/src/store.js`);
     const mod = await import(`${ROOT}/services/api/src/reconcile.js`);
-    reconcileFn = async () => {
-      store.initStore(); // re-read db.json as the API last wrote it
-      return mod.reconcile();
-    };
+    // The API runs in this process: the reconciler reads its store.
+    reconcileFn = () => mod.reconcile();
   }
   return reconcileFn();
 }
@@ -140,7 +136,6 @@ try {
   );
 
   console.log("2/3 API in sandbox mode against the stub…");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
   const apiEnv = {
     MONERIUM_CLIENT_ID: "stub",
     MONERIUM_CLIENT_SECRET: "stub",
@@ -149,13 +144,13 @@ try {
     MONERIUM_POLL_MS: "3600000",
     MG_ANCHOR_DOMAIN: "",
   };
-  bg(process.execPath, [bin("tsx"), "services/api/src/server.ts"], apiEnv);
+  // In this process (the reconciler reads MONERIUM_* too), on the API's store.
+  Object.assign(process.env, apiEnv);
+  await import("../services/api/src/server.js");
   for (const s = Date.now(); Date.now() - s < 30_000; ) {
     try { if ((await fetch(`${API}/api/health`)).ok) break; } catch {}
     await new Promise((r) => setTimeout(r, 300));
   }
-  // The reconciler reads MONERIUM_* from the environment too.
-  Object.assign(process.env, apiEnv);
 
   const user = await api("/api/users", { name: "Recon Target", email: "recon@example.com", country: "DE" });
   token = user.sessionToken;
@@ -221,3 +216,5 @@ try {
   for (const c of children) c.kill();
   stub.close();
 }
+// The API listens in this process.
+process.exit();

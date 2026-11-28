@@ -17,8 +17,8 @@
  *    broadcast;
  *  - a failure before the broadcast (gas estimate, no gas money) or a
  *    broadcast the node refuses releases the claim, and a retry pays once.
- *    A crash is a snapshot of db.json at that instant plus a call that never
- *    resumes; a restart reloads that file and imports a fresh faucet module.
+ *    A crash is a call that never resumes: what the store committed until
+ *    then is what a restart finds, with a fresh faucet module.
  *
  * What it cannot prove in-process: the real-money-chain refusal. CHAIN_ID is
  * frozen at first import, so it is checked in a child process started on
@@ -28,7 +28,7 @@ import "./_local-chain.js";
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID, randomBytes } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { hardhatNode } from "./_free-port.js";
@@ -78,7 +78,6 @@ try {
   await waitRpc();
   const dep = spawnSync(process.execPath, [bin("tsx"), "scripts/deploy.ts"], { cwd: ROOT, stdio: "inherit", env: process.env });
   assert.equal(dep.status, 0, "deploy failed");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
   // The drip list, set after the deploy so the SYMBOL:address:amount form can
   // name a real local token: "USDX" is the local USDC under another name, with
   // a drip too large for the faucet to cover (the dry case).
@@ -161,16 +160,13 @@ try {
   check("a retry pays nothing: the account was paid once", !g2.ok && g2.code === "ALREADY_GRANTED" && (await balanceOf(gus.address)) === 50);
 
   console.log("4c/6 crash and restart at every persistence boundary…");
-  const { DB_PATH } = await import("../services/api/src/store/db.js");
   const { linesFromFaucet } = await import("../services/api/src/documents.js");
   const { HttpRequestError, RpcRequestError } = await import("viem");
   await mintToFaucet(1000);
   type FaucetModule = typeof import("../services/api/src/faucet.js");
-  let snapshot: Buffer | undefined;
   let crashed: () => void = () => {};
-  // The process dies here: the disk holds what it holds, the call never resumes.
+  // The process dies here: the database holds what was committed, the call never resumes.
   const crash = () => {
-    snapshot = readFileSync(DB_PATH);
     crashed();
     return new Promise<never>(() => {});
   };
@@ -190,17 +186,15 @@ try {
     };
   });
   let boot = 0;
-  // A restart: the store reloads the crash's file and the faucet module comes
-  // up fresh, its send queue empty.
+  // A restart: the store is the database as committed, and the faucet module
+  // comes up fresh, its send queue empty.
   const restart = async (): Promise<FaucetModule> => {
-    writeFileSync(DB_PATH, snapshot!);
     await initStore();
     return import(`../services/api/src/faucet.js?boot=${++boot}`);
   };
   const lostAnswer = () => new HttpRequestError({ url: RPC, details: "The request took too long to respond." });
 
   const hana = await addUser("Crash Hana");
-  snapshot = readFileSync(DB_PATH);
   let f = await restart();
   const h1 = await f.faucetFundSafe(hana.id);
   check("crash before the claim: after a restart the Safe is funded, once", h1.ok && (await balanceOf(hana.address)) === 50);
@@ -247,7 +241,6 @@ try {
   (publicClient as any).waitForTransactionReceipt = async () => { throw new Error("receipt wait timed out"); };
   let l1: Awaited<ReturnType<FaucetModule["faucetFundSafe"]>>;
   try { l1 = await f.faucetFundSafe(lia.id); } finally { (publicClient as any).waitForTransactionReceipt = realWait; }
-  snapshot = readFileSync(DB_PATH);
   f = await restart();
   const l2 = await f.faucetFundSafe(lia.id);
   check("a receipt-wait timeout, then a restart: the hash is on disk and a retry is ALREADY_GRANTED",
@@ -386,5 +379,4 @@ try {
   console.log(`\nFAUCET TEST PASSED — ${passed} checks: one grant per Safe across crashes and restarts, no resend of an uncertain send, drips per address and token, limits hold, real-money chain refuses`);
 } finally {
   for (const c of children) c.kill();
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 }

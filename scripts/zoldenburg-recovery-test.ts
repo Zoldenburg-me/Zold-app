@@ -26,7 +26,7 @@ import "./_local-chain.js";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import lzString from "lz-string";
@@ -36,6 +36,7 @@ import { operatorKit, type OperatorKit } from "./_operator.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const API_PORT = Number(process.env.TRANSF_API_PORT ?? 3043);
+process.env.TRANSF_API_PORT = String(API_PORT);
 const RPC_URL = process.env.TRANSF_RPC_URL ?? "http://127.0.0.1:8545";
 const RPC_PORT = new URL(RPC_URL).port || "8545";
 const API = `http://127.0.0.1:${API_PORT}`;
@@ -52,8 +53,26 @@ const IBAN_KEY = `iban-${randomBytes(24).toString("hex")}`;
 // The same key in this process, so the key id written below is the API's own.
 process.env.RECOVERY_IBAN_HMAC_KEY = IBAN_KEY;
 
-process.env.CANDIDE_RECOVERY_GUARDIAN_ADDRESS = guardian.address;
-process.env.CANDIDE_RECOVERY_MODULE_ADDRESS = MODULE;
+// The API's environment, set before anything imports its config: the API
+// runs in this process.
+Object.assign(process.env, {
+  PORT: String(API_PORT),
+  RP_ID: "localhost",
+  WEBAUTHN_ORIGINS: `${API},http://localhost:${API_PORT}`,
+  MONERIUM_CLIENT_ID: "",
+  MONERIUM_CLIENT_SECRET: "",
+  MG_ANCHOR_DOMAIN: "",
+  CANDIDE_CHAIN_ID: "31337",
+  CANDIDE_RPC_URL: RPC_URL,
+  CANDIDE_RECOVERY_GUARDIAN_ADDRESS: guardian.address,
+  CANDIDE_RECOVERY_MODULE_ADDRESS: MODULE,
+  RECOVERY_SERVICE_URL: "",
+  RECOVERY_SIMULATED_GRACE_SECONDS: "2",
+  RECOVERY_SWEEP_MS: "3600000",
+  LOCAL_HARNESS: "1",
+  KYC_AUTO_APPROVE: "1",
+  AUTH_RATE_LIMIT_PER_MIN: "1000",
+});
 
 let token = "";
 const children: ChildProcess[] = [];
@@ -148,6 +167,7 @@ async function makePasskey(label: string) {
 const G = await import("../services/api/src/recovery/zoldenburg-guardian.js");
 const { publicRecoveryRequest } = await import("../services/api/src/recovery.js");
 const { ibanKeyId } = await import("../services/api/src/recovery/enrolment-key.js");
+const { store } = await import("../services/api/src/store.js");
 const { SocialRecoveryModule } = await import("abstractionkit");
 
 console.log("1/2 typed data, signatures, calldata");
@@ -311,72 +331,29 @@ const fromWallet = (w: any) => {
   return { ...w, types, message: { ...w.message, newThreshold: BigInt(w.message.newThreshold), nonce: BigInt(w.message.nonce) } };
 };
 
-/** The API under test. Stopped and started again to arm an account the way
- *  a 1 € enrolment would: the harness has no Monerium to send the 1 €. */
-let api: ChildProcess | undefined;
-async function startApi() {
-  api = bg(process.execPath, [bin("tsx"), "services/api/src/server.ts"], {
-    TRANSF_API_PORT: String(API_PORT),
-    TRANSF_RPC_URL: RPC_URL,
-    PORT: String(API_PORT),
-    RP_ID: "localhost",
-    WEBAUTHN_ORIGINS: `${API},http://localhost:${API_PORT}`,
-    MONERIUM_CLIENT_ID: "",
-    MONERIUM_CLIENT_SECRET: "",
-    MG_ANCHOR_DOMAIN: "",
-    CANDIDE_CHAIN_ID: "31337",
-    CANDIDE_RPC_URL: RPC_URL,
-    CANDIDE_RECOVERY_GUARDIAN_ADDRESS: guardian.address,
-    CANDIDE_RECOVERY_MODULE_ADDRESS: MODULE,
-    RECOVERY_SERVICE_URL: "",
-    RECOVERY_SIMULATED_GRACE_SECONDS: "2",
-    RECOVERY_SWEEP_MS: "3600000",
-    LOCAL_HARNESS: "1",
-    KYC_AUTO_APPROVE: "1",
-    RECOVERY_IBAN_HMAC_KEY: IBAN_KEY,
-    AUTH_RATE_LIMIT_PER_MIN: "1000",
-  });
-  for (const s = Date.now(); ; ) {
-    try { if ((await fetch(`${API}/api/health`)).ok) break; } catch {}
-    if (Date.now() - s > 30_000) throw new Error("API did not come up");
-    await new Promise((r) => setTimeout(r, 300));
-  }
-}
-/** Write an enrolment the way recovery/zoldenburg-enrolment.ts records one,
- *  with the API stopped: the harness has no Monerium to deliver the 1 €.
+/** Write an enrolment the way recovery/zoldenburg-enrolment.ts records one:
+ *  the harness has no Monerium to deliver the 1 €.
  *  zoldenburg-enrolment-test.ts covers how a real one gets there. */
 async function armInDb(userId: string) {
-  await stopApi();
-  const dbPath = process.env.TRANSF_DB_PATH!;
-  const db = JSON.parse(readFileSync(dbPath, "utf8"));
-  db.users.find((x: any) => x.id === userId).zoldenburgEnrolment = {
-    bankAccountHmac: createHash("sha256").update("harness-bank-account").digest("hex"),
-    keyId: ibanKeyId(),
-    bankAccountLast4: "3000",
-    orderId: "harness-order",
-    enrolledAt: new Date().toISOString(),
-  };
-  writeFileSync(dbPath, JSON.stringify(db), { mode: 0o600 });
-  await startApi();
+  await store.updateUser(userId, {
+    zoldenburgEnrolment: {
+      bankAccountHmac: createHash("sha256").update("harness-bank-account").digest("hex"),
+      keyId: ibanKeyId(),
+      bankAccountLast4: "3000",
+      orderId: "harness-order",
+      enrolledAt: new Date().toISOString(),
+    },
+  } as any);
 }
 /** Record the second 1 € as passed for this request, matched against the
  *  enrolment in the db, the way recovery/zoldenburg-bank-check.ts does.
  *  zoldenburg-bank-check-test.ts covers how a real one gets there. */
 async function passBankCheckInDb(recoveryId: string) {
-  await stopApi();
-  const dbPath = process.env.TRANSF_DB_PATH!;
-  const db = JSON.parse(readFileSync(dbPath, "utf8"));
-  const r = db.recoveryRequests.find((x: any) => x.id === recoveryId);
-  const u = db.users.find((x: any) => x.id === r.userId);
-  r.zoldenburg.bankCheck = { passedAt: new Date().toISOString(), orderId: "harness-recovery-order", enrolledAt: u.zoldenburgEnrolment.enrolledAt };
-  writeFileSync(dbPath, JSON.stringify(db), { mode: 0o600 });
-  await startApi();
-}
-async function stopApi() {
-  if (!api || api.exitCode !== null) return;
-  const exited = new Promise((r) => api!.once("exit", r));
-  api.kill("SIGTERM");
-  await exited;
+  const r: any = await store.findRecoveryRequest(recoveryId);
+  const u: any = await store.findUser(r.userId);
+  await store.updateRecoveryRequest(recoveryId, {
+    zoldenburg: { ...r.zoldenburg, bankCheck: { passedAt: new Date().toISOString(), orderId: "harness-recovery-order", enrolledAt: u.zoldenburgEnrolment.enrolledAt } },
+  } as any);
 }
 
 try {
@@ -389,8 +366,13 @@ try {
     await new Promise((r) => setTimeout(r, 300));
   }
   assert.equal(spawnSync(process.execPath, [bin("tsx"), "scripts/deploy.ts"], { cwd: ROOT, stdio: "inherit", env: { ...process.env, TRANSF_RPC_URL: RPC_URL } }).status, 0, "deploy failed");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
-  await startApi();
+  // The API runs in this process, on its store (PGlite in memory).
+  await import("../services/api/src/server.js");
+  for (const s = Date.now(); ; ) {
+    try { if ((await fetch(`${API}/api/health`)).ok) break; } catch {}
+    if (Date.now() - s > 30_000) throw new Error("API did not come up");
+    await new Promise((r) => setTimeout(r, 300));
+  }
 
   opKit = await operatorKit({ base: API, origin: API, rpId: "127.0.0.1", dataDir: path.dirname(process.env.TRANSF_DB_PATH!) });
   const health = await call("/api/health");
@@ -755,3 +737,5 @@ try {
 } finally {
   for (const c of children) c.kill("SIGTERM");
 }
+// The API listens in this process.
+process.exit();

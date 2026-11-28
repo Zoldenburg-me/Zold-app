@@ -310,7 +310,7 @@ await check("an internal failure answers 500 with a reference, never the raw err
   const express = (await import("express")).default;
   const { store } = await import("../services/api/src/store.js");
   const { SECURITY } = await import("../services/api/src/config.js");
-  const { DB_PATH } = await import("../services/api/src/store/db.js");
+  const { storedText } = await import("./_stored-text.js");
   const { createGnosisPayRouter } = await import("../services/api/src/routes/gnosis-pay.js");
   const { readFileSync } = await import("node:fs");
   for (const id of ["u_a", "u_b"]) {
@@ -548,7 +548,7 @@ await check("an internal failure answers 500 with a reference, never the raw err
 
   await check("router: no Gnosis Pay token in the store, the logs or any answer but its own sign-in", async () => {
     assert.ok(tokens.length >= 3, "the matrix issued tokens");
-    const stored = JSON.stringify(await store.findUser("u_a")) + JSON.stringify(await store.findUser("u_b")) + readFileSync(DB_PATH, "utf8");
+    const stored = await storedText();
     const log = logged.join("\n");
     for (const token of tokens) {
       assert.ok(!stored.includes(token), "a token is in the store");

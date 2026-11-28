@@ -11,6 +11,8 @@
  */
 // Must be first: pins chain, keys and a throwaway database.
 import "./_local-chain.js";
+// The JSON backend zoldhq.com runs until its cut-over (docs/oracle-host.md "Testnet cut-over"); PGlite is opened explicitly below.
+process.env.STORE_BACKEND = "json";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -548,5 +550,27 @@ console.log("ok - store suite on the JSON backend");
   const prodPg = prod({ STORE_BACKEND: "postgres", DATABASE_URL: url });
   assert.match(prodPg.stderr, /production configuration is incomplete/, prodPg.stderr);
   assert.doesNotMatch(prodPg.stderr, /ALLOW_PLAINTEXT_STORE/);
-  console.log("ok - STORE_BACKEND: json or postgres; postgres needs DATABASE_URL, on any chain; production asks ALLOW_PLAINTEXT_STORE of json only");
+  // DATABASE_URL=pglite: (dev and the suites): refused under NODE_ENV=production.
+  const pgliteProd = run({ STORE_BACKEND: "postgres", DATABASE_URL: "pglite:memory", TRANSF_CHAIN_ID: "84532", NODE_ENV: "production" });
+  assert.notEqual(pgliteProd.status, 0);
+  assert.match(pgliteProd.stderr, /never NODE_ENV=production/);
+  assert.equal(run({ STORE_BACKEND: "postgres", DATABASE_URL: "pglite:memory", NODE_ENV: "test" }).status, 0);
+  console.log("ok - STORE_BACKEND: json or postgres; postgres needs DATABASE_URL, on any chain; production asks ALLOW_PLAINTEXT_STORE of json only and refuses pglite:");
+}
+
+// ── The API's store on DATABASE_URL=pglite: (store.ts openPglite) ──────────
+{
+  const dir = path.join(tmp, "pglite");
+  const run = (code: string) =>
+    spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `const { initStore, store } = await import("./services/api/src/store.ts"); await initStore(); ${code}`], {
+      env: { ...process.env, STORE_BACKEND: "postgres", DATABASE_URL: `pglite:${dir}`, NODE_ENV: "test" },
+      encoding: "utf8",
+    });
+  const now = new Date().toISOString();
+  const write = run(`await store.addOrganisation(${JSON.stringify({ id: "org_pgl", type: "business", name: "Kept", createdAt: now, updatedAt: now })}, false); process.exit(0);`);
+  assert.equal(write.status, 0, write.stderr);
+  const read = run(`console.log("name=" + (await store.findOrganisation("org_pgl"))?.name); process.exit(0);`);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /name=Kept/, "a pglite:<dir> store is migrated on open and keeps its rows across a restart");
+  console.log("ok - DATABASE_URL=pglite:<dir>: migrated on open, the schema check passes, rows survive a restart");
 }
