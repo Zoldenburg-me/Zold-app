@@ -182,9 +182,9 @@ export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
     // footer. null takes it off new invoices; issued ones keep theirs.
     let logo: { id: string; dataUrl: string } | undefined;
     if (b.logo === null) next.logoId = undefined;
-    else if (typeof b.logoId === "string") {
+    else if (b.logoId !== undefined) {
       // One the org already keeps, chosen again.
-      if (!stored?.logos || !Object.hasOwn(stored.logos, b.logoId)) return res.status(400).json({ error: "That logo is not one this organisation keeps.", field: "logoId" });
+      if (typeof b.logoId !== "string" || !stored?.logos || !Object.hasOwn(stored.logos, b.logoId)) return res.status(400).json({ error: "That logo is not one this organisation keeps.", field: "logoId" });
       next.logoId = b.logoId;
     } else if (b.logo !== undefined) {
       const checked = logoFrom(b.logo);

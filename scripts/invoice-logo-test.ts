@@ -169,6 +169,7 @@ await check("no logo is ever deleted; past 20 a new one is refused, a kept one c
   assert.equal(chose.status, 200, JSON.stringify(chose.data));
   assert.equal(chose.data.profile.logo, png("A"));
   assert.equal((await call("PATCH", "/api/orgs/org_de/invoicing/profile", "u_owner", { logoId: "__proto__" })).status, 400);
+  assert.equal((await call("PATCH", "/api/orgs/org_de/invoicing/profile", "u_owner", { logoId: 7 })).status, 400);
   assert.equal((await call("PATCH", "/api/orgs/org_de/invoicing/profile", "u_view", { logoId: kept.data.logos.find((l: any) => l.id !== a.id).id })).status, 403);
   assert.equal((await call("GET", "/api/orgs/org_de/invoicing/logos", "u_view")).status, 403);
   assert.equal((await setLogo(png("A"))).status, 200);

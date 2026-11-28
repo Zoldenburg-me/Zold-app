@@ -701,13 +701,14 @@ function bindLogoUpload(box, rerender) {
       }
       if (!fits(logo)) throw new Error("This image is too detailed for a logo. Use a simpler one, such as the logo on a plain background.");
       await api(`/api/orgs/${org.id}/invoicing/profile`, { method: "PATCH", body: { logo } });
-      toast("Logo saved. New invoices print it.");
-      await rerender();
     } catch (err) {
       toast(err?.message || "That image could not be read.", true);
+      return;
     } finally {
       e.target.value = ""; // the same file picked again fires change again
     }
+    toast("Logo saved. New invoices print it.");
+    await rerender();
   });
 }
 
