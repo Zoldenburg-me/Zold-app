@@ -114,7 +114,7 @@ META["invoice-new"] = () => ({
 export function correctionDraft(i) {
   const d = i.issued;
   return {
-    _correcting: { id: i.id, number: d.number, recipient: { name: d.recipient?.name, email: d.recipient?.email }, conversion: d.conversion,
+    _correcting: { id: i.id, number: d.number, recipient: { name: d.recipient?.name, email: d.recipient?.email, vatId: d.recipient?.vatId }, conversion: d.conversion,
       // What POST …/correct prints: the original's due date, none once it has passed.
       dueDate: i.dueDate && i.dueDate.slice(0, 10) >= today() ? i.dueDate.slice(0, 10) : undefined },
     issueDate: today(),
@@ -268,9 +268,10 @@ export function readInvoiceEditor() {
   const name = val("inv-r-name");
   const orig = invoiceDraft._correcting?.recipient;
   invoiceDraft.recipient = {
-    // The email the editor does not show stays only with the same customer:
-    // a replaced one must not receive (or read) the old one's address.
-    ...(orig?.email && name === orig.name ? { email: orig.email } : {}),
+    // The email the editor does not show stays only with the same customer
+    // (same name, or a name fixed under the same VAT ID): a replaced one must
+    // not receive (or read) the old one's address.
+    ...(orig?.email && (name === orig.name || (orig.vatId && isBusiness && val("inv-r-vat") === orig.vatId)) ? { email: orig.email } : {}),
     name, addressLine: val("inv-r-addr"), postalCode: val("inv-r-zip"),
     city: val("inv-r-city"), country: val("inv-r-country").toUpperCase(),
     // A private customer's VAT ID is not asked for and not sent.

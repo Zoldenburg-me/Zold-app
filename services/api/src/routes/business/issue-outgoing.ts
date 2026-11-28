@@ -132,6 +132,8 @@ export async function issueOutgoing(
     }
     // A line made from a wallet receipt carries that receipt by position, so
     // such lines may be reworded but not merged, split, reordered or repriced.
+    // shortcut: two lines with the same net and rate can swap wording unseen,
+    // since lines carry no id; give lines a stable id if that ever matters.
     const fromReceipts = correcting.lines.some((l) => l.receipt);
     const moved = fromReceipts && (report.totals.lines.length !== correcting.lines.length ||
       report.totals.lines.some((l, i) => fromCents(l.netCents) !== correcting.lines[i].amount || (correcting.lines[i].vatRate !== undefined && l.appliedRate !== correcting.lines[i].vatRate)));
@@ -403,9 +405,10 @@ export function correctionBody(original: Invoice, edits: Record<string, unknown>
     paymentTerms: d.paymentTerms,
     notes: d.notes,
   };
-  for (const k of CORRECTABLE) if (edits[k] !== undefined) base[k] = edits[k];
+  // null keeps the original's value, like a key left out; "" clears a text.
+  for (const k of CORRECTABLE) if (edits[k] != null) base[k] = edits[k];
   // A date and a period are one choice: an edit that names one drops the other.
-  if (edits.supplyDate !== undefined && edits.supplyPeriod === undefined) delete base.supplyPeriod;
-  if (edits.supplyPeriod !== undefined && edits.supplyDate === undefined) delete base.supplyDate;
+  if (edits.supplyDate != null && edits.supplyPeriod == null) delete base.supplyPeriod;
+  if (edits.supplyPeriod != null && edits.supplyDate == null) delete base.supplyDate;
   return { ...base, acceptWarnings: edits.acceptWarnings === true };
 }

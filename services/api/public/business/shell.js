@@ -11,7 +11,7 @@ import {
 } from "./core.js";
 import { KNOWN, planBanner, refreshSide, renderNav, setMenu } from "./nav.js";
 import { META, RENDER, setExportMonth } from "./views.js";
-import { checkCustomerVatId, readInvoiceEditor, refreshInvoiceCheck } from "./invoice.js";
+import { checkCustomerVatId, invoiceDraft, readInvoiceEditor, refreshInvoiceCheck, setInvoiceDraft } from "./invoice.js";
 import { ACTIONS } from "./actions.js";
 import { initSearch } from "./search.js";
 import { seaFor } from "./sea.js";
@@ -72,6 +72,8 @@ let seq = 0;
 export async function render({ focus = false } = {}) {
   if (!org) return;
   const mine = ++seq;
+  // A correction lives only in its editor: any other screen ends it.
+  if (view !== "invoice-new" && invoiceDraft?._correcting) setInvoiceDraft(null);
   // Leaving Home: the sea goes now, not once the next screen has loaded.
   if (view !== "overview") seaFor(view);
   renderNav();
