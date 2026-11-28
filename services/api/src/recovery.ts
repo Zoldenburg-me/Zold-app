@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import type express from "express";
 import { store, type RecoveryRequest } from "./store.js";
 
 /** The statuses a relay reserve can come from: an execute (Candide's OTP,
@@ -108,4 +109,24 @@ function maskContact(channel: string, target: string): string {
   }
   const digits = target.replace(/\D/g, "");
   return `${target.startsWith("+") ? "+" : ""}${"•".repeat(Math.max(0, digits.length - 3))}${digits.slice(-3)}`;
+}
+
+/** A recovery request's secret (or OTP ticket) as stored: its SHA-256 hex. */
+export const hashSecret = (secret: string) => createHash("sha256").update(secret, "utf8").digest("hex");
+
+/** The caller's per-request secret, from the header (or, on start, the body). */
+export function presentedSecret(req: express.Request): string {
+  const h = req.get("x-recovery-secret");
+  if (typeof h === "string" && h) return h;
+  const b = req.body?.recoverySecret;
+  return typeof b === "string" ? b : "";
+}
+
+/** Constant-time check of a presented secret against a stored hash. No hash
+ *  (a request created before secrets existed) matches nothing. */
+export function secretMatchesHash(stored: string | undefined, secret: string): boolean {
+  if (!stored || !secret || secret.length > 256) return false;
+  const a = Buffer.from(hashSecret(secret), "hex");
+  const b = Buffer.from(stored, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
 }

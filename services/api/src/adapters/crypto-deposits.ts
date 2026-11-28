@@ -335,7 +335,7 @@ export async function settleOnArrival(deposit: CryptoDeposit): Promise<CryptoDep
         : {}),
       ...(row.token === "USDC" && row.holding !== "converted" ? { creditedUsdc: row.amountUsdc ?? 0 } : {}),
     }));
-    if (!settled) return (await store.list("cryptoDeposits")).find((d) => d.id === deposit.id) ?? deposit;
+    if (!settled) return (await store.findCryptoDeposit(deposit.chainId, deposit.txHash, deposit.logIndex)) ?? deposit;
     if (settled.invoiceId) await recordInvoiceSettlement(settled);
     await noteDepositSettled(settled);
     return settled;
@@ -358,7 +358,7 @@ async function settleCompanyArrival(deposit: CryptoDeposit): Promise<CryptoDepos
     row.token === "USDC"
       ? { holding: "held", creditedUsdc: row.amountUsdc ?? 0, reason: "held in the company's Safe" }
       : { holding: "none", reason: undefined });
-  if (!settled) return (await store.list("cryptoDeposits")).find((d) => d.id === deposit.id) ?? deposit;
+  if (!settled) return (await store.findCryptoDeposit(deposit.chainId, deposit.txHash, deposit.logIndex)) ?? deposit;
   if (settled.invoiceId) await recordInvoiceSettlement(settled);
   return settled;
 }
@@ -770,7 +770,7 @@ export async function settleUnconfirmedConversions(outcome = userOperationOutcom
       // Its outcome is on record (settling writes holding, fill and txs in one
       // write), so the intent goes too, or the rest of a partial fill would be
       // blocked as an unrecorded outcome.
-      if ((await store.list("cryptoDeposits")).find((x) => x.id === d.id)?.holding !== "unconfirmed") {
+      if ((await store.findCryptoDeposit(d.chainId, d.txHash, d.logIndex))?.holding !== "unconfirmed") {
         await clearSettledIntent(d.id);
         continue;
       }
@@ -1131,7 +1131,7 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
   }
 
   for (const stale of fresh) {
-    const deposit = (await store.list("cryptoDeposits")).find((d) => d.id === stale.id) ?? stale;
+    const deposit = (await store.findCryptoDeposit(stale.chainId, stale.txHash, stale.logIndex)) ?? stale;
     try {
       await settleOnArrival(deposit);
     } catch (err: any) {
@@ -1208,7 +1208,7 @@ export async function sweepPendingCryptoDeposits(): Promise<number> {
       console.error(`crypto-in: could not attribute deposit ${d.id} to a request: ${describeCause(err)}`);
     }
     try {
-      await settleOnArrival((await store.list("cryptoDeposits")).find((x) => x.id === d.id) ?? d);
+      await settleOnArrival((await store.findCryptoDeposit(d.chainId, d.txHash, d.logIndex)) ?? d);
       n++;
     } catch (err: any) {
       console.error(`crypto-in: could not settle deposit ${d.id}: ${describeCause(err)}`);

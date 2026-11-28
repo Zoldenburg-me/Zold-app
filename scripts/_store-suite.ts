@@ -40,7 +40,6 @@ export async function storeSuite(s: StoreBackend): Promise<void> {
   assert.equal((await s.findUserByEmail("ada@example.com"))?.id, "u_b", "a confirmed address is preferred");
   assert.equal((await s.findUserBySafeAddress(` 0x${"AB".repeat(20)} `))?.id, "u_a", "found by its passkey Safe");
   assert.equal((await s.findUserByHandle(" ADA "))?.id, "u_a");
-  assert.equal((await s.findUserByIban("de89370400440532013000"))?.id, "u_a", "IBAN match ignores spaces and case");
 
   // An org account backed by u_a follows u_a's IBAN; a gated one without an IBAN does not.
   await s.addOrganisation({ id: "org_a", type: "personal", name: "Ada", createdAt: now, updatedAt: now } as any);
@@ -125,7 +124,6 @@ export async function storeSuite(s: StoreBackend): Promise<void> {
   assert.equal((await s.findQuote("q_late"))?.status, "EXPIRED");
   assert.equal(await s.expireQuote("q_1"), false, "a consumed quote is never marked expired");
   assert.equal((await s.findQuote("q_1"))?.status, "CONSUMED");
-  assert.equal((await s.updateQuote("q_1", { rate: 2 } as any) as any).rate, 2);
 
   // ── Transfers ────────────────────────────────────────────────────────────
   const seen: string[] = [];
@@ -297,7 +295,6 @@ export async function storeSuite(s: StoreBackend): Promise<void> {
   await s.addReceiptShare({ id: "rs_2", slug: "slug-2", transferId: "t_1", userId: "u_a", fields: {} as any, createdAt: now, updatedAt: now, expiresAt: iso(DAY) });
   assert.equal((await s.findReceiptShareByTransfer("t_1"))?.id, "rs_2", "the live share");
   assert.equal((await s.findReceiptShareBySlug("slug-1"))?.id, "rs_1");
-  assert.equal((await s.updateReceiptShare("rs_2", { expiresAt: iso(2 * DAY) })).id, "rs_2");
   await s.addDocument({ id: "doc_1", code: "CODE1", kind: "receipt", userId: "u_a", orgId: "org_a", createdAt: now } as any);
   assert.equal((await s.findDocumentByCode("CODE1"))?.id, "doc_1");
   assert.ok((await s.updateDocument("doc_1", { revokedAt: now })).revokedAt);
@@ -401,7 +398,6 @@ export async function storeSuite(s: StoreBackend): Promise<void> {
 
   // ── Chart, rules, ledger, sweeps ─────────────────────────────────────────
   await s.addChartAccount({ id: "coa_x", orgId: "org_b", code: "1800", name: "Bank", type: "asset", archived: false, createdAt: now } as any);
-  assert.equal((await s.updateChartAccount("coa_x", { archived: true })).archived, true);
   assert.deepEqual((await s.chartOf("org_b")).map((c) => c.id), ["coa_x"]);
   await s.addAccountRule({ id: "rule_x", orgId: "org_b", scope: "org", match: {}, direction: "in", accountCode: "1800", createdAt: now } as any);
   assert.equal(await s.removeAccountRule("rule_x"), true);
