@@ -619,7 +619,7 @@ RENDER["invoicing-settings"] = async () => {
     editProfile)}
   ${card("Logo", "Printed top right on new invoices. PNG, JPEG or WebP; Zold scales it to at most 800 × 230 pixels and 40 kB. Invoices already issued keep the logo they were issued with.",
     `<div id="i-logo-box">${p.logo ? `<img src="${esc(p.logo)}" alt="Your current logo" style="display:block;max-width:220px;max-height:64px;margin-bottom:12px;background:#fff;padding:8px;border-radius:6px">` : `<p class="desc" style="margin-bottom:12px">No logo yet.</p>`}
-     ${!["owner", "admin"].includes(org.role) /* org.update */ ? `<p class="desc">An owner or admin can change it.</p>` : `<label for="i-logo" class="z-btn z-btn--secondary z-btn--sm" style="cursor:pointer">${Z.icon("upload")}<span>${p.logo ? "Replace logo" : "Upload logo"}</span></label>
+     ${!roleCan(org.role, "profile") ? `<p class="desc">An owner or admin can change it.</p>` : `<label for="i-logo" class="z-btn z-btn--secondary z-btn--sm" style="cursor:pointer">${Z.icon("upload")}<span>${p.logo ? "Replace logo" : "Upload logo"}</span></label>
      <input id="i-logo" type="file" accept="image/png,image/jpeg,image/webp" class="z-sr" />
      ${p.logo ? `<button type="button" class="z-link-btn" data-act="remove-invoice-logo" style="margin-left:12px">Remove</button>` : ""}
      <div id="i-logos-kept"></div>`}</div>`)}
@@ -687,6 +687,7 @@ function bindLogoUpload(box, rerender) {
       const k = Math.min(1, 800 / img.width, 230 / img.height);
       const c = Object.assign(document.createElement("canvas"), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
       c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      img.close(); // the decoded pixels, released now rather than at GC
       // PNG keeps a transparent background; JPEG when PNG is too large to
       // send (the server takes at most 40 kB, invoice-logo.ts).
       const fits = (u) => u.length * 0.75 <= 40_000;

@@ -128,6 +128,10 @@ await check("JPEG and WebP sizes are read from their headers (SOF, VP8, VP8L, VP
   }
   // A JPEG cut off before its frame header is refused, not read past its end.
   assert.equal(logoFrom(url("jpeg", jpeg(100, 50).subarray(0, 22))).ok, false);
+  // A WebP chunk without its signature byte(s) is not read as one.
+  const unsigned = (b: Buffer, at: number) => { const c = Buffer.from(b); c[at] = 0; return c; };
+  assert.equal(logoFrom(url("webp", unsigned(vp8(100, 50), 23))).ok, false);
+  assert.equal(logoFrom(url("webp", unsigned(vp8l(100, 50), 20))).ok, false);
 });
 
 await check("a member who may issue but not change the business profile cannot set it", async () => {
@@ -156,7 +160,10 @@ await check("a new logo, then none: the issued invoice keeps the one it was issu
 });
 
 await check("no logo is ever deleted; past 20 a new one is refused, a kept one can be chosen again", async () => {
-  for (let n = 0; n < 18; n++) assert.equal((await setLogo(png(`n${n}`))).status, 200);
+  for (let n = 0; n < 17; n++) assert.equal((await setLogo(png(`n${n}`))).status, 200);
+  // Two uploads for the last place at once: one lands, one is refused.
+  const race = await Promise.all([setLogo(png("n17")), setLogo(png("n18"))]);
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409], JSON.stringify(race.map((r) => r.data)));
   assert.equal(Object.keys((await store.findOrganisation("org_de"))!.invoicing?.logos ?? {}).length, 20);
   const refused = await setLogo(png("one too many"));
   assert.equal(refused.status, 409, JSON.stringify(refused.data));

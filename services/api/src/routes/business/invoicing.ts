@@ -48,6 +48,8 @@ export interface OrgRoutes {
   ctxOf: (req: express.Request, res: express.Response) => Promise<OrgContext | undefined>;
 }
 
+class LogoCapReached extends Error {}
+
 /** The profile as the settings screen reads it: the current logo as an
  *  image, not every logo the org has kept for its issued invoices. */
 function printedLogo(inv: NonNullable<Organisation["invoicing"]>) {
@@ -180,6 +182,8 @@ export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
     if (printsChanged && !requirePermission(ctx, res, "org.update")) return;
     // The logo is printed beside who issues the invoice: org.update, like the
     // footer. null takes it off new invoices; issued ones keep theirs.
+    // Who may is asked first: a member without it learns nothing from a 400.
+    if ((b.logo !== undefined || (b.logoId !== undefined && b.logoId !== stored?.logoId)) && !requirePermission(ctx, res, "org.update")) return;
     let logo: { id: string; dataUrl: string } | undefined;
     if (b.logo === null) next.logoId = undefined;
     else if (b.logoId !== undefined) {
@@ -192,13 +196,14 @@ export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
       logo = checked;
       next.logoId = checked.id;
     }
-    if ("logoId" in next && next.logoId !== stored?.logoId && !requirePermission(ctx, res, "org.update")) return;
     // No logo is ever deleted: an issued invoice prints its logo from this
     // map, and deciding "no invoice uses it" races an issue in flight. The
-    // count is bounded instead; one already kept can always be chosen again.
-    if (logo && !stored?.logos?.[logo.id] && Object.keys(stored?.logos ?? {}).length >= LOGO_MAX_KEPT) {
-      return res.status(409).json({ error: `Zold keeps every logo you upload, so issued invoices never lose theirs, and this organisation has ${LOGO_MAX_KEPT}. Choose one of those under Logos used before, or contact support to raise the limit.`, field: "logo" });
-    }
+    // count is bounded instead (checked again on the locked row below); one
+    // already kept can always be chosen again.
+    const overCap = (logos: Record<string, string> | undefined) =>
+      !!logo && !logos?.[logo.id] && Object.keys(logos ?? {}).length >= LOGO_MAX_KEPT;
+    const capRefusal = () => res.status(409).json({ error: `Zold keeps every logo you upload, so issued invoices never lose theirs, and this organisation has ${LOGO_MAX_KEPT}. Choose one of those under Logos used before, or contact support to raise the limit.`, field: "logo" });
+    if (overCap(stored?.logos)) return capRefusal();
     if (typeof b.paymentTermsDays === "number" && b.paymentTermsDays >= 0) {
       next.paymentTermsDays = Math.round(b.paymentTermsDays);
     }
@@ -266,13 +271,23 @@ export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
       }
     }
 
-    const org = await store.patchOrgSub(ctx.org.id, "invoicing", (cur) => ({
-      ...(cur ?? {}),
-      ...next,
-      ...(logo ? { logos: { ...(cur?.logos ?? {}), [logo.id]: logo.dataUrl } } : {}),
-    }), {
-      ...(clearsSignupTaxId(identity.patch) ? { taxId: undefined } : {}),
-    });
+    let org: Organisation;
+    try {
+      org = await store.patchOrgSub(ctx.org.id, "invoicing", (cur) => {
+        if (overCap(cur?.logos)) throw new LogoCapReached();
+        return {
+          ...(cur ?? {}),
+          ...next,
+          ...(logo ? { logos: { ...(cur?.logos ?? {}), [logo.id]: logo.dataUrl } } : {}),
+        };
+      }, {
+        ...(clearsSignupTaxId(identity.patch) ? { taxId: undefined } : {}),
+      });
+    } catch (e) {
+      // Another upload filled the last place since `stored` was read.
+      if (e instanceof LogoCapReached) return capRefusal();
+      throw e;
+    }
     if (ibanChange) {
       await store.audit(auditEntry("org.invoice_iban_changed", { orgId: org.id, memberId: ctx.member.id, ...ibanChange }, ctx.userId));
     }

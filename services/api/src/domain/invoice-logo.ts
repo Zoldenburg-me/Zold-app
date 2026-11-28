@@ -29,8 +29,9 @@ function sizeOf(type: string, b: Buffer): { w: number; h: number } | undefined {
     if (type === "png") return b.subarray(12, 16).toString("latin1") === "IHDR" ? { w: b.readUInt32BE(16), h: b.readUInt32BE(20) } : undefined;
     if (type === "webp") {
       const chunk = b.subarray(12, 16).toString("latin1");
-      if (chunk === "VP8 ") return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };
-      if (chunk === "VP8L") { const v = b.readUInt32LE(21); return { w: (v & 0x3fff) + 1, h: ((v >>> 14) & 0x3fff) + 1 }; }
+      // Each with its own signature: the VP8 start code, the VP8L 0x2f byte.
+      if (chunk === "VP8 ") return b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a ? { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff } : undefined;
+      if (chunk === "VP8L") { if (b[20] !== 0x2f) return undefined; const v = b.readUInt32LE(21); return { w: (v & 0x3fff) + 1, h: ((v >>> 14) & 0x3fff) + 1 }; }
       if (chunk === "VP8X") return { w: b.readUIntLE(24, 3) + 1, h: b.readUIntLE(27, 3) + 1 };
       return undefined;
     }
