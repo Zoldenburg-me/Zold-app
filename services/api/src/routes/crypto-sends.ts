@@ -32,6 +32,7 @@ import {
   prepareTransferExecution,
   SafeOperationUncertainError,
   SafeVerifierMissingError,
+  passkeySafeOperationHash,
   submitPasskeySafeOperationWithReceipt,
   transferExecutionTransactions,
   userOperationOutcome,
@@ -619,7 +620,9 @@ export function createCryptoSendsRouter({ requireUserSession, ...deps }: CryptoS
               : { error: "you can no longer send from this account — nothing was sent", code: "NOT_SENDER" });
           }
         }
-        if (!(await store.claimCryptoSend(send.id))) {
+        // The hash goes with the claim: a process that dies while waiting for
+        // the receipt leaves a row the receipt sweep can still settle.
+        if (!(await store.claimCryptoSend(send.id, passkeySafeOperationHash(pending.plan, pending.userOperation)))) {
           if ((await store.findCryptoSend(send.id))?.state === "CREATED" && Date.now() / 1000 > send.deadline) return res.status(410).json({ error: "the approval window closed — start the send again" });
           return res.status(409).json({ error: "this send was already submitted" });
         }

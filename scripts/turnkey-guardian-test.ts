@@ -931,6 +931,10 @@ try {
     assert.deepEqual(v.body, { verificationToken: "tok-mira" });
     assert.deepEqual(calls.map((c) => c.op), ["otp", "verify"]);
     assert.equal(calls[0].arg, "mira@example.com");
+    // A second code to the same inbox within the minute is refused, from any IP.
+    const again = await call("POST", "/email/code", { email: "mira@example.com" });
+    assert.equal(again.status, 429, JSON.stringify(again.body));
+    assert.equal(calls.filter((c) => c.op === "otp").length, 1, "Turnkey was not asked again");
   });
   await check("an email guardian: a Turnkey token makes a sub-org whose only login is that email", async () => {
     calls.length = 0;

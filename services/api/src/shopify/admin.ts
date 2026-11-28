@@ -198,16 +198,24 @@ export async function paymentsAppConfigure(shop: string, token: string, external
 
 // ── Custom-app mode: orders, webhooks, metafields (Admin API) ─────────────
 
+/** The order fields routes/shopify.ts reads. Asking for these only keeps an
+ *  order with many lines under the API's JSON body limit (config/security.ts),
+ *  which would otherwise answer 413 before the route runs. */
+export const ORDER_WEBHOOK_FIELDS = [
+  "id", "admin_graphql_api_id", "name", "currency", "total_price", "financial_status",
+  "payment_gateway_names", "checkout_token", "order_status_url", "test",
+];
+
 /** Subscribe the store to a topic at our URL. Shopify answers "address for
  *  this topic has already been taken" when the same subscription exists,
  *  which for us is success — a reinstall must not fail on its own leftovers. */
-export async function webhookSubscriptionCreate(shop: string, token: string, topic: string, callbackUrl: string): Promise<{ id?: string }> {
+export async function webhookSubscriptionCreate(shop: string, token: string, topic: "ORDERS_CREATE" | "ORDERS_CANCELLED", callbackUrl: string): Promise<{ id?: string }> {
   const data = await adminGraphql(shop, token, `
     mutation Subscribe($topic: WebhookSubscriptionTopic!, $sub: WebhookSubscriptionInput!) {
       webhookSubscriptionCreate(topic: $topic, webhookSubscription: $sub) {
         webhookSubscription { id } userErrors { field message }
       }
-    }`, { topic, sub: { callbackUrl, format: "JSON" } });
+    }`, { topic, sub: { callbackUrl, format: "JSON", includeFields: ORDER_WEBHOOK_FIELDS } });
   const payload = data?.webhookSubscriptionCreate;
   const errs: { message: string }[] = payload?.userErrors ?? [];
   if (errs.length && !errs.some((e) => /already been taken/i.test(e.message))) {

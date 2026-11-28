@@ -535,7 +535,8 @@ export async function conditionalWriteSuite(s: StoreBackend): Promise<void> {
 
   const csHold = (await s.holdDailyCap("u_a", 1, 100, () => 0)) as { holdId: string };
   await s.addCryptoSendUnderHold({ id: "cs_s2", userId: "u_a", to: `0x${"11".repeat(20)}`, token: "EURE", amount: "1", capEur: 1, state: "CREATED", deadline: Date.now() / 1000 + 600, createdAt: now, updatedAt: now } as any, csHold.holdId);
-  assert.equal(await s.claimCryptoSend("cs_s2"), true);
+  assert.equal(await s.claimCryptoSend("cs_s2", hash("97")), true);
+  assert.equal((await s.findCryptoSend("cs_s2"))?.userOpHash, hash("97"), "the claim records the hash the op lands under");
   assert.equal(await s.updateCryptoSendFrom("cs_s2", ["CREATED"], { state: "FAILED", error: "screening" }), null, "FAILED never over a claimed send");
   assert.equal((await s.findCryptoSend("cs_s2"))?.state, "SUBMITTED");
   assert.equal((await s.updateCryptoSendFrom("cs_s2", ["SUBMITTED"], { state: "SENT", txHash: hash("98") }))?.state, "SENT");

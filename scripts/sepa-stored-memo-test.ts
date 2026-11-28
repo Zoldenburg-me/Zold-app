@@ -165,6 +165,12 @@ const dNormal = await built(NORMAL, "INV-2026/0042", memoNow);
 const normal = await send(NORMAL, dNormal);
 assert.equal(normal.state, "PAYOUT_SUBMITTED", normal.error);
 assert.equal(placed.get(normal.sepa!.orderId!).memo, memoNow);
+// The payee as the company rail names them: the IBAN's country, last word last.
+assert.deepEqual(placed.get(normal.sepa!.orderId!).counterpart.details, { firstName: "Recipient", lastName: "Name", country: "DE" });
+{
+  const { counterpartOf } = await import("../services/api/src/adapters/monerium-client.js");
+  assert.deepEqual(counterpartOf("Anna Maria Huber", "AT611904300234573201").details, { firstName: "Anna Maria", lastName: "Huber", country: "AT" }, "an Austrian payee is not reported as German");
+}
 await pollRedeemOrdersOnce();
 assert.equal((await store.findTransfer(NORMAL))!.state, "PAID");
 ok("a normal reference sends and settles on the same memo as before");

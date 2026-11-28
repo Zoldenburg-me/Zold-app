@@ -111,6 +111,8 @@ export interface PaymentRequestSource {
   resolvedAt?: string;
   resolveError?: string;
   resolveAttempts?: number;
+  /** When the last failed try ran: the sweep backs off from it. */
+  resolveTriedAt?: string;
   /** Opened by the checkout service through this merchant link
    *  (merchant-links.ts). The checkout marks the order paid, not us. */
   linkId?: string;
@@ -408,11 +410,13 @@ export interface DepositMatch {
  * request a deposit was booked to and can move it.
  */
 export function matchDepositToRequests(
-  deposit: Pick<CryptoDeposit, "amountUsdc" | "detectedAt" | "receipt" | "token">,
+  deposit: Pick<CryptoDeposit, "amountUsdc" | "detectedAt" | "receipt" | "token" | "arrivedAt">,
   requests: PaymentRequest[],
 ): DepositMatch | undefined {
   if (deposit.token !== "USDC" || !(deposit.amountUsdc && deposit.amountUsdc > 0)) return undefined;
-  const arrivedAt = Date.parse(deposit.receipt?.blockTimestamp ?? deposit.detectedAt);
+  // When the money landed: the block's time. A deposit with no reference rate
+  // has no receipt, and the time the poller saw it can be hours later.
+  const arrivedAt = Date.parse(deposit.receipt?.blockTimestamp ?? deposit.arrivedAt ?? deposit.detectedAt);
   const units = usdcToUnits(deposit.amountUsdc);
   const tol = BigInt(PAYMENT_REQUESTS.underpayToleranceBps);
   const floor = BigInt(PAYMENT_REQUESTS.partialFloorBps);

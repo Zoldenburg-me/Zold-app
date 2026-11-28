@@ -181,6 +181,7 @@ await check("the callback stores the connection in custom-app mode and subscribe
   assert.equal(c.webhookSubscriptionId, "gid://shopify/WebhookSubscription/ORDERS_CREATE");
   const subs = calls.filter((x) => x.op === "webhookSubscriptionCreate");
   assert.deepEqual(subs.map((x) => x.vars.topic).sort(), ["ORDERS_CANCELLED", "ORDERS_CREATE"]);
+  assert.ok(subs.every((x) => x.vars.sub.includeFields?.includes("total_price") && x.vars.sub.includeFields.includes("payment_gateway_names")), "only the fields the route reads, so a big order fits the body limit");
   assert.ok(subs.every((x) => x.vars.sub.callbackUrl === `${API}/api/shopify/webhooks/orders`), JSON.stringify(subs));
   assert.ok(!calls.some((x) => x.endpoint === "payments_apps"), "payments-app configure ran in custom-app mode");
 });
@@ -503,7 +504,7 @@ await check("a mark-as-paid the store refused is recorded and retried by the swe
   assert.ok(await until(async () => Boolean((await store.findPaymentRequest(req.id))!.source.resolveError)), "no error recorded");
   assert.match((await store.findPaymentRequest(req.id))!.source.resolveError!, /cannot be marked as paid/);
   assert.equal((await store.findPaymentRequest(req.id))!.source.resolvedAt, undefined);
-  await sweepPaymentRequests();
+  await sweepPaymentRequests(new Date(Date.now() + 61_000));
   const after = (await store.findPaymentRequest(req.id))!;
   assert.ok(after.source.resolvedAt, `still unresolved: ${after.source.resolveError}`);
   assert.equal(calls.filter((c) => c.op === "orderMarkAsPaid" && c.vars.input.id === o.admin_graphql_api_id).length, 2);

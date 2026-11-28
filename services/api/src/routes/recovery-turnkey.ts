@@ -63,6 +63,8 @@ import {
   type TurnkeyGuardianClient,
 } from "../wallet/turnkey.js";
 import { wrap } from "./util.js";
+import { rateLimit } from "../http/policy.js";
+import { tokenHash } from "../http/sessions.js";
 
 /** requireUserSession is injected — server.ts owns authentication. */
 export interface TurnkeyGuardianDeps {
@@ -380,6 +382,12 @@ export function createTurnkeyGuardianRouter({
       try {
         const email = String(req.body?.email ?? "").trim().toLowerCase();
         if (!EMAIL_RE.test(email) || email.length > 254) throw new TurnkeyGuardianError("enter an email address", 400, "BAD_EMAIL");
+        // Per address too: the per-IP bucket does nothing against sends spread
+        // across many sources at one inbox, mailed in Zold's name.
+        // shortcut: one a minute (60 an hour) per address, in memory; add a stored hourly cap if an inbox is still flooded.
+        if (!rateLimit(`otp:${tokenHash(email)}`, 1, "credential")) {
+          return res.status(429).json({ error: "a code was just sent to this address — wait a minute before asking again", code: "OTP_RATE_LIMITED" });
+        }
         res.json(await client().initEmailOtp(email));
       } catch (e) {
         sendError(res, e);

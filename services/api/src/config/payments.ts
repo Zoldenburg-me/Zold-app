@@ -11,6 +11,9 @@ import { envNumber, IS_LOCAL_CHAIN } from "./env.js";
  */
 /** Tries at telling a merchant a request is paid before the sweep stops retrying. */
 export const RESOLVE_MAX_ATTEMPTS = 10;
+/** The sweep's wait after a failed try, doubled per try: about 8.5 hours
+ *  over the ten, so a store's outage of minutes does not spend them all. */
+export const RESOLVE_RETRY_BASE_MS = 60_000;
 
 export const PAYMENT_REQUESTS = {
   /** How long a quoted USDC amount stays the amount to pay. After this the

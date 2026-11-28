@@ -27,8 +27,9 @@ import { AnchorPaymentUncertainError, isTransientAnchorError } from "./stellar/a
 import { store, type Transfer, type TransferState, type User } from "./store.js";
 import { sliceChars } from "./store/text.js";
 import { redeemToIban } from "./adapters/monerium-sandbox.js";
-import { isMoneriumOrderId, MoneriumAccessError, MoneriumApiError } from "./adapters/monerium-client.js";
-import { redeemMessageStale } from "./sepa.js";
+import { counterpartOf, isMoneriumOrderId, MoneriumAccessError, MoneriumApiError, MoneriumTokenError } from "./adapters/monerium-client.js";
+import { EncryptionUnavailableError } from "./crypto-at-rest.js";
+import { normalizeIban, redeemMessageStale } from "./sepa.js";
 import { bridgeRequestHash, createBridgeTransfer, BridgeTransferError, type BridgeTransferPlan } from "./bridge/bridgexyz.js";
 import {
   executeTransferLiquidity,
@@ -1228,13 +1229,9 @@ export async function executeSepaTransfer(
 
   try {
     const payoutEur = transfer.receiveEur ?? transfer.sendEur - railFeeEur("sepa");
-    const [firstName, ...rest] = transfer.recipientName.trim().split(/\s+/);
-    const counterpart = {
-      iban: transfer.recipientIban!,
-      firstName,
-      lastName: rest.join(" ") || firstName,
-      country: user.country || "DE",
-    };
+    // The payee as the company rail names them: the IBAN's country, not the sender's.
+    const iban = normalizeIban(transfer.recipientIban!);
+    const counterpart = { iban, ...counterpartOf(transfer.recipientName, iban).details };
 
     // Real for the deployment (app credentials) OR for this user (their own
     // connected account): a redeem from a connected account is a real order.
@@ -1294,10 +1291,14 @@ export async function executeSepaTransfer(
         // documents no other refusal and no answer for a duplicate, so a 400, 409
         // or 422 could mean an order exists. Those, a timeout, 5xx or reset may
         // have placed one, and the transfer would read as failed while it pays,
-        // so hold for review. A MoneriumAccessError is thrown while getting the
-        // access token, before POST /orders is sent, so no order exists either.
+        // so hold for review. A MoneriumAccessError, a MoneriumTokenError (the
+        // token grant failed) and an EncryptionUnavailableError (no key to keep
+        // a refreshed token) are thrown while getting the access token, before
+        // POST /orders is sent, so no order exists either.
         const refused =
           err instanceof MoneriumAccessError ||
+          err instanceof MoneriumTokenError ||
+          err instanceof EncryptionUnavailableError ||
           (err instanceof MoneriumApiError && (err.status === 401 || err.status === 403));
         if (!refused) {
           return await store.updateTransfer(transfer.id, {

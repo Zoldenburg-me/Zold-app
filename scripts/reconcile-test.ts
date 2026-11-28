@@ -31,6 +31,7 @@ const bin = (n: string) => path.join(ROOT, "node_modules/.bin", n);
 let token = "";
 const children: ChildProcess[] = [];
 const orders = new Map<string, any>();
+let ordersDown = false;
 
 const stub = createServer((req, res) => {
   const send = (code: number, body: any) => {
@@ -48,7 +49,7 @@ const stub = createServer((req, res) => {
     const o = orders.get(decodeURIComponent(one[1]));
     return o ? send(200, o) : send(404, { error: "no such order" });
   }
-  if (url.startsWith("/orders")) return send(200, { orders: [...orders.values()] });
+  if (url.startsWith("/orders")) return ordersDown ? send(503, { message: "down" }) : send(200, { orders: [...orders.values()] });
   send(404, {});
 });
 
@@ -201,6 +202,18 @@ try {
     assert.ok(f, `expected PHANTOM, got ${JSON.stringify(r.findings)}`);
     assert.equal(f.orderId, "ord-1");
     orders.set("ord-1", issueOrder("ord-1", user.address, "100"));
+  });
+
+  await t("an order list that cannot be read is UNREAD, never \"ledgers agree\" and never PHANTOM", async () => {
+    ordersDown = true;
+    try {
+      const r = await runReconcile();
+      assert.equal(r.ok, false);
+      assert.ok(r.findings.some((x: any) => x.kind === "UNREAD"), JSON.stringify(r.findings));
+      assert.ok(!r.findings.some((x: any) => x.kind === "PHANTOM"), "an unread profile's orders are not fabricated");
+    } finally {
+      ordersDown = false;
+    }
   });
 
   console.log(`\nRECONCILE TEST PASSED — ${pass}/${pass}: drift is detected, not silently tolerated`);
