@@ -11,7 +11,7 @@
  */
 import "./_test-env.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
@@ -370,6 +370,13 @@ await check("an amount that no longer matches is refused, not issued", async () 
   const fixed = await correct(r.data.invoice.id);
   assert.equal(fixed.status, 422, JSON.stringify(fixed.data));
   assert.equal((await store.findInvoice(r.data.invoice.id))!.state, "SUBMITTED");
+});
+
+await check("the editor keeps the customer's VAT ID on an original issued without the business flag", () => {
+  // invoice.js runs in the browser (core.js needs a DOM), so its source is checked.
+  const src = readFileSync(path.join(import.meta.dirname, "../services/api/public/business/invoice.js"), "utf8");
+  const fn = src.slice(src.indexOf("export function correctionDraft"), src.indexOf("\n}\n", src.indexOf("export function correctionDraft")));
+  assert.match(fn, /isBusiness: d\.recipientIsBusiness \?\? !!d\.recipient\?\.vatId/);
 });
 
 server.close();
