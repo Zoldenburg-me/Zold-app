@@ -385,30 +385,6 @@ export interface User {
     requestedAt: string;
     confirmedAt?: string;
   }[];
-  privacyBundle?: {
-    planId: string;
-    status: "active" | "pending_fulfillment" | "canceled";
-    startedAt: string;
-    renewsAt: string;
-    canceledAt?: string;
-    esim?: {
-      provider: "kokio";
-      status: "pending" | "active" | "unavailable";
-      dataGb: number;
-      region: string;
-    };
-    vpn?: {
-      provider: "mysterium";
-      status: "pending" | "active" | "unavailable";
-      bandwidthGb: number;
-      devices: number;
-    };
-    usage: {
-      esimGb: number;
-      vpnGb: number;
-      periodStartedAt: string;
-    };
-  };
   createdAt: string;
 }
 
@@ -1238,6 +1214,9 @@ export interface OperatorCredential {
   signCount: number;
   /** The owner's name for it ("YubiKey, desk"); not a secret. */
   label: string;
+  /** The RP ID it was made for. One for another (an older admin host, or
+   *  none recorded) cannot sign in here and does not count toward the cap. */
+  rpId?: string;
   createdAt: string;
   lastUsedAt?: string;
 }

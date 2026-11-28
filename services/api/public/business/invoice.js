@@ -114,9 +114,11 @@ META["invoice-new"] = () => ({
 export function correctionDraft(i) {
   const d = i.issued;
   return {
-    _correcting: { id: i.id, number: d.number, recipient: { name: d.recipient?.name, email: d.recipient?.email }, conversion: d.conversion },
+    _correcting: { id: i.id, number: d.number, recipient: { name: d.recipient?.name, email: d.recipient?.email }, conversion: d.conversion,
+      // What POST …/correct prints: the original's due date, none once it has passed.
+      dueDate: i.dueDate && i.dueDate.slice(0, 10) >= today() ? i.dueDate.slice(0, 10) : undefined },
     issueDate: today(),
-    recipient: { ...d.recipient, isBusiness: d.recipientIsBusiness === true },
+    recipient: { ...d.recipient, isBusiness: d.recipientIsBusiness ?? !!d.recipient?.vatId },
     // vatRate kept: without it a mixed-rate invoice re-taxes every line at one rate.
     lines: i.lines.map((l) => ({ description: l.description, quantity: String(l.quantity), unitPriceNet: String(l.unitPrice), ...(l.vatRate !== undefined ? { vatRate: l.vatRate } : {}) })),
     language: d.language || "en",
@@ -323,6 +325,7 @@ const addr = (x) => [x?.addressLine, [x?.postalCode, x?.city].filter(Boolean).jo
 
 function paper(check) {
   const pv = check.preview || {};
+  const due = invoiceDraft._correcting ? invoiceDraft._correcting.dueDate : pv.dueDate;
   const lang = PAPER[pv.language] ? pv.language : "en";
   const t = PAPER[lang];
   const cur = pv.currency || "EUR";
@@ -370,7 +373,7 @@ function paper(check) {
     <div class="zb-paper__meta">
       <p><span>${esc(t.date)}</span>${esc(pDate(invoiceDraft.issueDate, lang))}</p>
       <p><span>${esc(t.supply)}</span>${esc(invoiceDraft.supplyPeriod ? `${pDate(invoiceDraft.supplyPeriod.from, lang)} – ${pDate(invoiceDraft.supplyPeriod.to, lang)}` : pDate(invoiceDraft.supplyDate, lang))}</p>
-      ${pv.dueDate ? `<p><span>${esc(t.due)}</span>${esc(pDate(pv.dueDate, lang))}</p>` : ""}
+      ${due ? `<p><span>${esc(t.due)}</span>${esc(pDate(due, lang))}</p>` : ""}
     </div>
     <table><thead><tr><th scope="col">${esc(t.item)}</th><th scope="col">${esc(t.qty)}</th><th scope="col">${esc(t.unit)}</th><th scope="col">${esc(t.amount)}</th></tr></thead>
       <tbody>${(totals?.lines || []).map((l, i) => `<tr><td>${esc(l.description || lines[i]?.description || "")}</td><td>${esc(qty(lines[i]?.quantity ?? l.quantity))}</td><td>${esc(unitMoney(lines[i]?.unitPriceNet))}</td><td>${esc(money(l.netCents))}</td></tr>`).join("")}</tbody></table>
