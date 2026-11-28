@@ -18,8 +18,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-gmi-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.MONERIUM_TOKEN_ENCRYPTION_KEY = "test-encryption-key-for-getmyinvoices-32";
 // Shorter than the fake's slow upload, so the routes see a timeout.

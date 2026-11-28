@@ -54,8 +54,6 @@ const smtp = net.createServer((sock) => {
   });
 });
 await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(os.tmpdir(), "zold-alerts-")), "db.json");
 process.env.EMAIL_VERIFICATION = "1";
 process.env.SMTP_HOST = "127.0.0.1";
 process.env.SMTP_PORT = String((smtp.address() as net.AddressInfo).port);

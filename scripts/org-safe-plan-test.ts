@@ -54,8 +54,6 @@ rpc.post("/", (req, res) => {
 const server = rpc.listen(0, "127.0.0.1");
 await new Promise((r) => server.once("listening", r));
 const RPC = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-org-safe-plan-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.CANDIDE_CHAIN_ID = "84532";
 process.env.LOCAL_HARNESS = "";

@@ -1,18 +1,17 @@
 /**
- * The Postgres backend: every method of `store` (store.ts), with the same
- * bodies, over the tables of migrations/0001_init.sql.
+ * The store's backend: every method of `store` (store.ts) over the tables
+ * of migrations/0001_init.sql, on Postgres or on PGlite (config/env.ts).
  *
  * Each table holds the row as `doc`. A read selects it by a generated key
- * column, in stored order (`seq`), so "the first match" is the one the JSON
- * array would give. A write is one transaction: it reads the rows it changes
- * `FOR UPDATE`, applies the method's JavaScript (shared through
- * store/rules.ts where it decides anything), and writes the docs back.
- * Listeners run after the commit (inside a `store.tx`, after its COMMIT, and
- * never for a transaction rolled back), as they run after `persist()` today.
+ * column, in stored order (`seq`), so "the first match" is the oldest. A
+ * write is one transaction: it reads the rows it changes `FOR UPDATE`,
+ * applies the method's JavaScript (shared through store/rules.ts where it
+ * decides anything), and writes the docs back. Listeners run after the
+ * commit (inside a `store.tx`, after its COMMIT, and never for a
+ * transaction rolled back).
  *
- * The API runs on it with STORE_BACKEND=postgres (config/env.ts). Cap holds
- * are rows of `cap_holds` (migrations/0003). Rows come back as copies, never
- * live objects.
+ * Cap holds are rows of `cap_holds` (migrations/0003). Rows come back as
+ * copies, never live objects.
  */
 import { randomUUID } from "node:crypto";
 import { auditEntry, type AuditEntry } from "../../audit.js";
@@ -32,7 +31,8 @@ import type {
 import { describeCause } from "../../http/log-cause.js";
 import { decodeUserOperation, encodeUserOperation } from "../../domain/safe-op-queue.js";
 import { currentTx, deferToCommit, endTx, inScope, isLock, lockOutsideTx, nestedTx, newTxHooks, type Collection, type StoreBackend, type StoreMethods } from "../backend.js";
-import { defaultChartRows, type Db } from "../db.js";
+import { defaultChartRows } from "../../domain/coa.js";
+import type { Db } from "../collections.js";
 import {
   applyOrgSafePlan,
   applyReplacedOrgSafePlan,
@@ -151,8 +151,8 @@ async function insert(q: Sql, table: Table, row: { id: string }): Promise<void> 
 async function save(q: Sql, table: Table, row: { id: string }): Promise<void> {
   await q.query(`UPDATE ${table} SET doc = $2::json WHERE id = $1`, [row.id, JSON.stringify(row)]);
 }
-/** Delete the ids `dead` picks among the rows `where` selects, `dead` being
- *  the same JavaScript the JSON backend filters with. */
+/** Delete the ids `dead` picks among the rows `where` selects (`dead`: the
+ *  rule in store/rules.ts). */
 async function prune<T extends { id: string }>(q: Sql, table: Table, where: string, params: unknown[], dead: (row: T) => boolean) {
   const ids = (await rows<T>(q, table, where, params)).filter(dead).map((r) => r.id);
   if (ids.length) await q.query(`DELETE FROM ${table} WHERE id = ANY($1::text[])`, [ids]);
@@ -213,7 +213,7 @@ async function saveOrg(q: Sql, o: Organisation, handleBefore: string | undefined
   if (pageHandle(o) !== handleBefore) await syncHandle(q, "organisation", o.id, pageHandle(o));
 }
 
-/** seedChartOfAccounts (store/db.ts) on Postgres. */
+/** Seed an org's default chart (domain/coa.ts), unless it has one. */
 async function seedChart(q: Sql, orgId: string, at = new Date().toISOString()) {
   const has = await q.query("SELECT 1 FROM chart_accounts WHERE org_id = $1 LIMIT 1", [orgId]);
   if (has.rows.length) return;
@@ -255,7 +255,7 @@ type OutboxSqlRow = {
   last_error: string | null;
 };
 const iso = (v: Date | string) => new Date(v).toISOString();
-/** An `outbox` row in the shape the JSON backend keeps (OutboxRow). */
+/** An `outbox` row as OutboxRow. */
 function outboxRow(r: OutboxSqlRow): OutboxRow {
   return {
     id: r.id,
@@ -284,9 +284,9 @@ async function insertOutbox(t: Sql, d: OutboxDraft): Promise<OutboxRow | null> {
   return r.rows[0] ? outboxRow(r.rows[0]) : null;
 }
 
-/** A collection in the `Db` shape, rows in stored order: what `store.list`
- *  returns, and what the export (store/pg/port.ts) writes back to db.json. */
-export async function listCollection<K extends Collection>(q: Sql, name: K): Promise<Db[K]> {
+/** A collection in the `Db` shape (store/collections.ts), rows in stored
+ *  order: what `store.list` returns. */
+async function listCollection<K extends Collection>(q: Sql, name: K): Promise<Db[K]> {
   if (name === "processedMoneriumOrders") {
     const r = await q.query<{ id: string }>("SELECT order_id AS id FROM processed_monerium_orders ORDER BY seq");
     return r.rows.map((x) => x.id) as Db[K];
@@ -1369,7 +1369,7 @@ export function createPgStore(database: Database): StoreBackend {
           };
   }
   const store: StoreBackend = {
-    ...(routed as StoreMethods),
+    ...(routed as unknown as StoreMethods),
     // `used` reads the store: in a transaction of its own, so those reads run
     // on the connection that holds the cap's lock, not on another one from
     // the pool (which parallel holders waiting on the lock could exhaust).

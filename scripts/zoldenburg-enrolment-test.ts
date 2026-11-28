@@ -19,8 +19,6 @@ import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(os.tmpdir(), "zold-enrol-")), "db.json");
 process.env.RECOVERY_IBAN_HMAC_KEY = "k".repeat(40);
 process.env.CANDIDE_RECOVERY_GUARDIAN_ADDRESS = `0x${"9".repeat(40)}`;
 

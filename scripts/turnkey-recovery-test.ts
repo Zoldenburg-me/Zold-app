@@ -37,7 +37,6 @@ import { makeSoftwarePasskey } from "./_software-passkey.js";
 import { filterSeq } from "../services/api/src/seq.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-turnkey-recovery-")), "db.json");
 
 const { createTurnkeyRecoveryRouter } = await import("../services/api/src/routes/recovery-turnkey-requests.js");
 const { sweepTurnkeyRecoveries } = await import("../services/api/src/recovery/turnkey-recovery.js");

@@ -9,13 +9,12 @@
  *      through patchUserSub / patchOrgSub / patchTransferSub /
  *      appendDraftActivity / recordPaymentRequestPayment / settleInvoice,
  *      which change the value on the row as stored. A transfer's `txs` is
- *      merged into the stored log by updateTransfer itself, on both backends.
+ *      merged into the stored log by updateTransfer itself.
  *   2. No partner or chain I/O inside a `store.tx` callback: a transaction
  *      does not span I/O we do not own. Enforced at run time (refuseInTx);
  *      this checks the guard is in place, and that a callback that answers
  *      awaits nothing after it.
- *   3. `batched` and the sync `persist` are gone from callers.
- *   4. server.ts takes the one-process start lock before anything else.
+ *   3. server.ts takes the one-process start lock before anything else.
  *
  * No chain, no network.  npm run store-gates:test
  */
@@ -124,13 +123,11 @@ check("no payment request's payments and no invoice's settlements are written wh
     [],
   );
 });
-check("updateTransfer merges a txs patch into the stored log, on both backends", () => {
-  // Postgres: updateTransfer is patchTransfer, which writes on the locked row.
-  for (const [file, start] of [["services/api/src/store.ts", "updateTransfer("], ["services/api/src/store/pg/backend.ts", "async function patchTransfer("]]) {
-    const text = readFileSync(path.join(ROOT, file), "utf8");
-    const body = text.slice(text.indexOf(start), text.indexOf(start) + 600);
-    assert.match(body, /transferPatchOnRow\(/, file);
-  }
+check("updateTransfer merges a txs patch into the stored log", () => {
+  // updateTransfer is patchTransfer, which writes on the locked row.
+  const text = readFileSync(path.join(SRC, "store/pg/backend.ts"), "utf8");
+  const start = text.indexOf("async function patchTransfer(");
+  assert.match(text.slice(start, start + 600), /transferPatchOnRow\(/);
   assert.match(readFileSync(path.join(SRC, "store/pg/backend.ts"), "utf8"), /updateTransfer: \(id, patch\) => patchTransfer\(/);
   assert.match(readFileSync(path.join(SRC, "store/rules.ts"), "utf8"), /export function transferPatchOnRow[\s\S]{0,300}mergeTransferSteps\(/);
 });
@@ -184,8 +181,8 @@ check("no fetch or writeAndWait written inside a store.tx callback", () => {
   assert.deepEqual(found, []);
 });
 check("nothing is awaited after a response is sent in a store.tx callback", () => {
-  // The JSON backend has no rollback: a callback that answered and then
-  // failed would turn writes already on disk into a 500 (send-after-commit.ts).
+  // A callback that answered and then failed drops that answer for a 500
+  // (send-after-commit.ts): answer last.
   const strip = (x: string) => x.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
   const found: string[] = [];
   for (const p of files(SRC)) {
@@ -219,18 +216,11 @@ check("every ledger write outside the store is in a function that took the org's
   assert.deepEqual(found, []);
 });
 
-// ── 3. batched and the sync persist are gone ───────────────────────────────
-check("no caller uses batched() or the sync persist()", () => {
-  const callers = [...outsideStore, ...files(path.join(ROOT, "scripts")).filter((x) => !x.endsWith("store-gates-test.ts"))];
-  assert.deepEqual(hits(callers, /\bstore\.batched\(|\bbatched\(|import\s*\{[^}]*\b(?:persist|batched)\b[^}]*\}\s*from\s*"[^"]*store\/db/), []);
-  assert.doesNotMatch(readFileSync(path.join(SRC, "store/db.ts"), "utf8"), /export function batched/);
-});
-
-// ── 4. One API process: the start lock comes first ─────────────────────────
+// ── 3. One API process: the start lock comes first ─────────────────────────
 check("server.ts takes the start lock before it reads the store, starts a sweep or listens", () => {
   const src = readFileSync(path.join(SRC, "server.ts"), "utf8");
   const lock = src.indexOf("await takeStartLock(");
-  assert.ok(lock > 0, "server.ts takes the start lock on Postgres");
+  assert.ok(lock > 0, "server.ts takes the start lock");
   for (const later of ["await initStore()", "singleFlight(", "app.listen("]) {
     const at = src.indexOf(later);
     assert.ok(at > lock, `${later} comes after the start lock`);

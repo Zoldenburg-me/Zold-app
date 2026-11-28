@@ -56,7 +56,7 @@ try {
         PORT: String(apiPort),
         TRANSF_CHAIN_ID: "31337",
         LOCAL_HARNESS: "1",
-        TRANSF_DB_PATH: path.join(dataDir, "db.json"),
+        TRANSF_DATA_DIR: dataDir,
         TRANSF_RPC_URL: rpcUrl,
         // Set, not deleted: the API loads .env, which fills anything unset.
         // With app credentials it checks its Monerium connection at boot.

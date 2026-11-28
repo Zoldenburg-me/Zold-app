@@ -30,8 +30,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
 import { makeSoftwarePasskey } from "./_software-passkey.js";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-crypto-send-")), "db.json");
 process.env.CRYPTO_SEND_ENABLED = "1";
 // The ENS gateway on, so names under zoldhq.com are known to be page names.
 // Derived, not a literal: a throwaway key for this test only.

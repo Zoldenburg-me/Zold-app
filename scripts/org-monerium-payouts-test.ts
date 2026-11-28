@@ -42,7 +42,6 @@ import express from "express";
 import { makeSoftwarePasskey } from "./_software-passkey.js";
 
 const DB = path.join(mkdtempSync(path.join(tmpdir(), "zold-org-payout-")), "db.json");
-process.env.TRANSF_DB_PATH = DB;
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.LOCAL_HARNESS = "";
 process.env.TRANSF_RPC_URL = "http://127.0.0.1:9";

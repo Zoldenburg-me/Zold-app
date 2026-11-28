@@ -12,7 +12,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { OPERATOR } from "../config.js";
-import { DATA_DIR } from "../store/db.js";
+import { DATA_DIR } from "../config/env.js";
 
 export interface Enrolment {
   id: string;

@@ -33,8 +33,6 @@ import path from "node:path";
 import express from "express";
 import { makeSoftwarePasskey } from "./_software-passkey.js";
 import { NOW, activeEurAccount, businessOrg, member } from "./_org-fixtures.js";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-biz-crypto-")), "db.json");
 process.env.CRYPTO_SEND_ENABLED = "1";
 process.env.MONERIUM_CLIENT_ID = "";
 process.env.MONERIUM_CLIENT_SECRET = "";

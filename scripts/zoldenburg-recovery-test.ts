@@ -374,7 +374,7 @@ try {
     await new Promise((r) => setTimeout(r, 300));
   }
 
-  opKit = await operatorKit({ base: API, origin: API, rpId: "127.0.0.1", dataDir: path.dirname(process.env.TRANSF_DB_PATH!) });
+  opKit = await operatorKit({ base: API, origin: API, rpId: "127.0.0.1", dataDir: process.env.TRANSF_DATA_DIR! });
   const health = await call("/api/health");
   await t("the capability is published when a guardian address is configured", () => {
     assert.equal(health.data.capabilities?.zoldenburgRecovery, true);

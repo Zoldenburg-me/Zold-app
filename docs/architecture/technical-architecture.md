@@ -27,7 +27,7 @@ flowchart TB
     ORCH["orchestrator.ts — the money path"]
     LIQ["liquidity.ts seam → liquidity/*"]
     ADP["adapters/: Monerium, Candide, Gnosis Pay, MoneyGram, crypto-in"]
-    STORE["store.ts → store/db.ts (one JSON file)"]
+    STORE["store.ts → store/pg/ (Postgres | PGlite)"]
     LOOPS["7 background loops"]
   end
   subgraph External
@@ -49,7 +49,7 @@ flowchart TB
 ```
 
 - **One process.** It serves the UI, the API and every background loop, and
-  keeps the whole database in memory. Several things assume a single instance:
+  holds a start lock on Postgres so a second one refuses to start. Several things assume a single instance:
   WebAuthn challenges, in-flight ceremonies, rate-limit counters, Shopify
   install nonces and pending conversions are all process memory. That is a
   deliberate simplification, and it is the first thing to change before
@@ -59,7 +59,7 @@ flowchart TB
   vendored `@noble` crypto.
 - **Few dependencies.** `express`, `viem`, `abstractionkit` (Candide Safe /
   ERC-4337), `safe-recovery-service-sdk` and `@stellar/stellar-sdk`; `pg` is
-  the Postgres store's driver, which no deployment runs yet (§18.1). There is
+  the Postgres store's driver, `@electric-sql/pglite` (a dev dependency) its in-process twin for local runs and tests. There is
   no helmet/cors/rate-limit package, no WebAuthn library (the
   verifier and CBOR decoder in `webauthn.ts` are hand-written) and no test
   framework (`node:assert` plus scripts).
@@ -82,7 +82,7 @@ flowchart TB
 | `services/api/src/recovery*`, `recovery/` | Managed and Candide guardian recovery. |
 | `services/api/src/stellar/`, `bridge/` | The cash rail: SEP-10/12/24, SEP-9, and Bridge transfers. |
 | `services/api/src/shopify/` | Admin/Payments GraphQL client, HMAC, types. |
-| `services/api/src/store.ts`, `store/` | `store.ts` holds the methods and is the only code that touches `db`. `store/db.ts` handles load, migrate and persist. `store/types.ts` holds the row shapes. |
+| `services/api/src/store.ts`, `store/` | `store.ts` holds the methods and is the only code that touches the database. `store/pg/backend.ts` maps them onto Postgres tables, `store/pg/migrate.ts` applies the migrations. `store/types.ts` holds the row shapes, `store/collections.ts` the collections (`Db`). |
 | `services/api/src/config.ts` | Every setting, and every production refusal, in one file (~970 lines). |
 | `services/api/public/` | `index.html` + `app/*.js` (consumer), `business.html` + `business/*.js`, `admin.*`, public pages, `sw.js`, `device.js`, `vendor/`. |
 | `shopify-app/` | Shopify CLI project: `shopify.app.toml` and the `zold-pay` checkout UI extension. |
@@ -125,7 +125,7 @@ Order in `server.ts`:
    shown only when running locally and not in production.
 
 `unhandledRejection` and `uncaughtException` log and **exit the process**.
-With in-memory pending executions, an unknown state must not keep signing.
+An unknown state must not keep signing.
 
 ---
 
@@ -459,7 +459,7 @@ sequenceDiagram
   B->>A: POST /quotes {rail, sendEur}
   A-->>B: quote (10 min TTL; SEPA: 1:1, fee €0)
   B->>A: POST /transfers {quoteId, recipient, IBAN, reference}
-  Note over A: build.ts: KYC · balance · Safe active · device key bound<br/>holdDailyCap (sync) · consumeQuote (sync)<br/>auth terms {to, amountWei, destination, deadline+15m, SEPA +4m}<br/>prepare UserOp (fee transfer, or fee+approve+swap batch)<br/>pending execution (store: pending_executions on Postgres, memory on db.json)
+  Note over A: build.ts: KYC · balance · Safe active · device key bound<br/>holdDailyCap (sync) · consumeQuote (sync)<br/>auth terms {to, amountWei, destination, deadline+15m, SEPA +4m}<br/>prepare UserOp (fee transfer, or fee+approve+swap batch)<br/>pending execution (store: pending_executions)
   A-->>B: transfer + authorization {typedData, safeExecution.challenge, moneriumRedeem.challenge}
   B->>B: device key signs typedData
   B->>B: passkey signs safeExecution.challenge
@@ -707,11 +707,6 @@ flowchart LR
 - `sweepPendingCryptoDeposits` runs every tick but only settles rows without
   `settledAt` (a crash between recording and settling), each once. Held,
   waiting and refused rows are never re-run.
-- Rows written with the single `state` field are migrated on load
-  (`migrateCryptoDepositHolding` in `store/db.ts`): CONVERTED keeps
-  `updatedAt` as `settledAt`; DETECTED and REFUSED stay unsettled so the sweep
-  settles them once; REFUSED becomes `refused` only when a swap was tried,
-  otherwise `held`; UNCONFIRMED becomes `unconfirmed`.
 - A `refused` row whose swap executed (it delivered nothing, or under the
   floor) is not offered again: that USDC is spent. A refusal before submit, or
   a reverted swap, can be retried. `unconfirmed` is never offered again.
@@ -1142,17 +1137,24 @@ flowchart LR
 
 ---
 
-## 14. Persistence (`store/db.ts`, `store.ts`, `store/types.ts`)
+## 14. Persistence (`store.ts`, `store/pg/`, `store/types.ts`)
 
-- **One JSON file** is loaded whole at start and **rewritten whole on every
-  write**: `writeFileSync(tmp)` then `renameSync`. There is no locking, so
-  there must be one writer process. The path is `TRANSF_DB_PATH`, or
-  `data/db.json` for `npm run api`. `npm run dev` uses `data/db.dev.json`,
-  which it deletes on each start. Tests use `$TMPDIR/zold-test-db-<pid>.json`.
-- Production on this store requires `ALLOW_PLAINTEXT_STORE=1`, which
-  acknowledges the file store; `STORE_BACKEND=postgres` does not ask for it. Only Monerium tokens and secrets and Shopify tokens are
-  field-encrypted. Emails, names, recovery channel targets and IBANs are
-  plaintext.
+- **One backend**, `store/pg/backend.ts`, over `DATABASE_URL`: Postgres 17
+  (`DATABASE_CA` for TLS; on a real-money chain only a unix socket, loopback
+  or `sslmode=verify-full`), or PGlite (`pglite:memory`, `pglite:<dir>`:
+  Postgres 17 in WASM, in process, migrated on open, one process per
+  directory). Under `NODE_ENV=production` the API refuses to start without
+  `DATABASE_URL` or `TRANSF_DATA_DIR`, and refuses `pglite:`. Outside
+  production, unset means `pglite:<data dir>/pglite`, so `npm run api` keeps
+  its database; `npm run dev` and the tests use `pglite:memory`.
+- On Postgres the API takes a one-process start lock (an advisory lock,
+  `store/pg/start-lock.ts`) and checks that every migration is applied; it
+  never migrates. The deploy runs `npm run db:migrate -- apply`
+  (`services/api/migrations/`). Writes that must be atomic run in
+  `store.tx` (`store/backend.ts`). Design: `docs/postgres-store-design.md`.
+- Only Monerium tokens and secrets, Shopify tokens and GetMyInvoices keys
+  are field-encrypted (`stored-secrets.ts`). Emails, names, recovery channel
+  targets and IBANs are plaintext.
 - Collections:
   - users, quotes, transfers, sessions
   - receiptShares, documents, paymentRequests, shopifyConnections, shopifyDeliveries
@@ -1161,18 +1163,10 @@ flowchart LR
   - audit, recoveryRequests
   - organisations, members, accounts, importedWallets, contacts, drafts,
     invoices, chartAccounts, accountRules, ledger
-- Load-time migrations are idempotent:
-  - default each collection
-  - refuse to boot in production if any user row holds a payment-page private
-    key
-  - users → personal orgs
-  - strip legacy sender profiles
-  - default quote status and session expiry
-  - prune sessions dead for more than 24 h
 - Deletes: none for orgs, accounts, invoices, ledger rows, payment requests,
   receipt shares, documents or audit. **Real deletes exist** for contacts,
   imported wallets, account rules and Shopify connections.
-- The audit log is append-only in the same file. Key-name redaction hashes
+- The audit log is append-only in the same database. Key-name redaction hashes
   PAN, IBAN, token, JWT, API key, password and secret. It is not
   tamper-evident. Recovery events are console logs, not audit entries.
 
@@ -1275,7 +1269,6 @@ only self-hosted fonts.
   - Monerium: a sandbox URL or chain name, no OAuth client and no encryption
     key, no webhook secret while app credentials are set, or a non-https
     redirect.
-  - Store: `ALLOW_PLAINTEXT_STORE` missing on the JSON store.
   - Bridge: live without a key.
   - Documents: no `DOCUMENT_SIGNING_KEY`, a malformed one, or the
     orchestrator key.
@@ -1291,59 +1284,34 @@ only self-hosted fonts.
 
 | environment | chain | Monerium | db | notes |
 |---|---|---|---|---|
-| `npm run dev` | hardhat 31337 (spawned) | chain `sepolia` names | `data/db.dev.json`, wiped | the fx-swapper venue; no Safe deploy |
-| tests (`npm run check`) | hardhat on free ports | stubs | tmp | 40 offline suites; `draft`, `crypto`, `convert` and `safe-funded` run separately |
+| `npm run dev` | hardhat 31337 (spawned) | chain `sepolia` names | `pglite:memory`, empty every start | the fx-swapper venue; no Safe deploy |
+| tests (`npm run check`) | hardhat on free ports | stubs | `pglite:memory`; `check:pg` on Postgres 17 | 40 offline suites; `draft`, `crypto`, `convert` and `safe-funded` run separately |
 | **zoldhq.com** | none | none | none | the static website on Cloudflare Pages, built by `npm run build:landing` (`docs/zoldhq-static-site.md`); no API |
-| **app.zoldhq.com** | Base 8453 | production, `base` | Postgres 17 on the Oracle host (`STORE_BACKEND=postgres`, cluster `17/mainnet`) | `zold-api@mainnet` and `cloudflared-zold-mainnet` on the Oracle host, deployed by `zold-deploy@mainnet.timer` from `production` (`docs/oracle-host.md`, which names its RPC); behind Cloudflare Access (one-time PIN, the owner's email only); `RP_ID=app.zoldhq.com`; real money; gas sponsored through the owner's Candide policy (`CANDIDE_SPONSORSHIP_POLICY_ID`) |
+| **app.zoldhq.com** | Base 8453 | production, `base` | Postgres 17 on the Oracle host (cluster `17/mainnet`) | `zold-api@mainnet` and `cloudflared-zold-mainnet` on the Oracle host, deployed by `zold-deploy@mainnet.timer` from `production` (`docs/oracle-host.md`, which names its RPC); behind Cloudflare Access (one-time PIN, the owner's email only); `RP_ID=app.zoldhq.com`; real money; gas sponsored through the owner's Candide policy (`CANDIDE_SPONSORSHIP_POLICY_ID`) |
 
 `RP_ID` is a one-way door: passkeys are bound to it, and the device key lives
 in per-origin localStorage, so accounts do not move between origins.
 
-### 18.1 How zoldhq.com is hosted
+### 18.1 How app.zoldhq.com is hosted
 
-The testnet deployment runs on [Akash](https://akash.network), paid from the
-Akash Console's managed wallet. There is no image registry: the container
-starts from `node:22.23.4`, pinned in the lease SDL (a floating `node:22`
-keeps whatever patch the provider had cached), clones this repository, checks
-out the tip of the `production` branch (runtime files and prebuilt ABIs only), runs
-`npm ci --omit=dev`, writes `deployments.json` from an environment variable,
-and starts the API next to `cloudflared`.
+app.zoldhq.com is the one deployment. It runs on an Oracle Cloud Ampere
+(aarch64) host: `zold-api@mainnet` on Postgres 17 over a unix socket (one
+cluster per deployment, pgBackRest to OCI Object Storage and Cloudflare R2,
+daily dumps the host cannot delete), `cloudflared-zold-mainnet` and the
+deploy timer. The runbook is `docs/oracle-host.md`.
 
-- **Ingress is the tunnel, not the provider.** `cloudflared` dials out to
-  Cloudflare, so DNS and TLS stay in Cloudflare and the lease can move to
-  another provider without a DNS change. The hop from `cloudflared` to the
-  API is `http://localhost:3000` inside the container; the visitor's side is
-  HTTPS, which is what `WEBAUTHN_ORIGINS` checks. `TRUSTED_PROXY_HOPS=1`.
-- **Akash insists on one global port**, so the SDL exposes 3000. Because the
-  API binds 127.0.0.1, the provider's public hostname answers 502: there is
-  no way in that skips Cloudflare.
-- **The provider can read everything.** An Akash provider operator can see
-  the container's environment and disk, so every secret the deployment is
-  given (Monerium sandbox credentials, the Candide API key, the testnet
-  operator keys, the token-encryption key) and the database are readable
-  there. Acceptable for a testnet with the Monerium sandbox; not a model for
-  real money. The Akash account's own API key is never passed in.
+- **Ingress is the tunnel.** `cloudflared` dials out to Cloudflare, so DNS
+  and TLS stay in Cloudflare; the host's security list opens only SSH and
+  the API binds 127.0.0.1. Cloudflare Access admits the owner's email only.
 - **A merge to main deploys itself.** The `production` workflow runs
   `npm run check`, rebuilds `production` from the merged commit and pushes
-  it. The container asks GitHub for `refs/heads/production` every two
-  minutes; when it moves, it copies `/data/db.json` to `/data/backups/`,
-  stops the API, checks the new commit out and starts it (about a minute
-  without the API). A commit that does not answer `/api/health` within three
-  minutes is rolled back to the previous one and skipped. Nothing on GitHub
-  holds an Akash credential: the lease pulls, nobody pushes to it.
-- **The database lives and dies with the lease.** Closing it deletes every
-  account, and passkeys and Safes created there cannot be moved. A deploy
-  keeps the lease and its `/data` volume.
-- **The database is the JSON store** (`/data/db.json`). app.zoldhq.com runs
-  on the Oracle Cloud ARM host instead (Postgres 17 on unix sockets, one
-  cluster per deployment, pgBackRest to OCI Object Storage and Cloudflare R2,
-  daily dumps the host cannot delete; `docs/oracle-host.md`), and zoldhq.com
-  moves there by the same import (`docs/postgres-store-design.md` §6); it has
-  no cluster yet.
-- **Deploying sends the secrets, so the operator runs it.** The SDL is
-  generated from `.env` on the operator's machine and never committed.
-  Provider bids expire within minutes, so creating the deployment and
-  accepting a bid happen in one step.
+  it. `zold-deploy@mainnet.timer` asks GitHub for `production` every two
+  minutes, migrates, and fixes forward after a migration. Nothing on GitHub
+  holds a credential for the host: the host pulls, nobody pushes to it.
+- **The environment lives on the host**: `/etc/zold/mainnet.env` names
+  `DATABASE_URL` and `TRANSF_DATA_DIR` (`/var/lib/zold-mainnet`, the operator
+  enrolment file), and `/etc/zold/mainnet.deployments.json` the chain
+  addresses. Neither is committed.
 
 ---
 

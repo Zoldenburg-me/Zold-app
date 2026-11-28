@@ -25,7 +25,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-beleg-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 
 const { initStore, store } = await import("../services/api/src/store.js");

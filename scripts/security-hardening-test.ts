@@ -26,7 +26,6 @@ process.env.PARTNER_RATE_LIMIT_PER_MIN = "30";
 process.env.DOCUMENT_RATE_LIMIT_PER_MIN = "10";
 process.env.SHOPIFY_RATE_LIMIT_PER_MIN = "600";
 process.env.OPERATOR_RATE_LIMIT_PER_MIN = "300";
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 
 const express = (await import("express")).default;
 const { initStore, store } = await import("../services/api/src/store.js");
@@ -36,7 +35,6 @@ const { apiRateLimit, bucketCounts, clientKey, rateLimit, RATE_BUCKETS_MAX, reco
 const { SECURITY } = await import("../services/api/src/config.js");
 const { createInvoiceLinkRouter } = await import("../services/api/src/routes/business/invoice-links.js");
 const { publicUser } = await import("../services/api/src/users/public-user.js");
-const { persist } = await import("../services/api/src/store/db.js");
 const { issueOperatorSession } = await import("../services/api/src/operators/sessions.js");
 
 await initStore();
@@ -44,11 +42,6 @@ let failed = 0;
 async function check(name: string, fn: () => void | Promise<void>) {
   try { await fn(); console.log(`  ok  ${name}`); }
   catch (err) { failed++; console.error(`  FAIL ${name}\n       ${(err as Error).message}`); }
-}
-/** A check of the JSON file itself; npm run check:pg runs this suite on Postgres too. */
-async function checkJsonFile(name: string, fn: () => void | Promise<void>) {
-  if (process.env.STORE_BACKEND === "postgres") return console.log(`  skip ${name} (the JSON file; this run is on Postgres)`);
-  await check(name, fn);
 }
 
 console.log("password policy");
@@ -555,16 +548,6 @@ await check("the email check answers a hostile 60,000-character address at once"
   assert.equal(emailLooksValid("a@b" + ".c".repeat(30_000) + "@"), false);
   assert.ok(Date.now() - t < 50, `took ${Date.now() - t} ms`);
 });
-await checkJsonFile("writes inside store.tx reach the file once, at its end", async () => {
-  const { readFileSync } = await import("node:fs");
-  const onDisk = () => readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
-  await store.tx(async () => {
-    await store.audit({ id: "aud_batch_1", at: now, action: "test.batch", data: {}, actorId: "t" } as any);
-    await store.audit({ id: "aud_batch_2", at: now, action: "test.batch", data: {}, actorId: "t" } as any);
-    assert.equal(onDisk().includes("aud_batch_1"), false, "written before the batch ended");
-  });
-  assert.ok(onDisk().includes("aud_batch_1") && onDisk().includes("aud_batch_2"));
-});
 await check("a quote nobody took is dropped a day after it expired; a consumed one stays", async () => {
   const q = (id: string, status: string, hoursAgo: number) => ({
     id, userId: "u1", rail: "sepa", status, sendEur: 1, fixedFeeEur: 0, fxRate: 1, receiveKes: 0, receiveEur: 1,
@@ -751,44 +734,6 @@ console.log("a passkey replaced by recovery while an approval is being verified"
     assert.deepEqual(offenders, []);
   });
 }
-
-console.log("database file");
-await checkJsonFile("the database file is readable by its owner only, even over a stale world-readable .tmp", () => {
-  const dbPath = process.env.TRANSF_DB_PATH!;
-  rmSync(dbPath, { force: true });
-  writeFileSync(dbPath + ".tmp", "{}", { mode: 0o644 });
-  chmodSync(dbPath + ".tmp", 0o644);
-  persist();
-  assert.equal(statSync(dbPath).mode & 0o777, 0o600);
-});
-await checkJsonFile("a store write under umask 022 replaces the database file at mode 600, and a new store dir is 700", async () => {
-  const dbPath = process.env.TRANSF_DB_PATH!;
-  const { auditEntry } = await import("../services/api/src/audit.js");
-  const oldUmask = process.umask(0o022);
-  try {
-    chmodSync(dbPath, 0o600);
-    const inode = statSync(dbPath).ino;
-    await store.audit(auditEntry("operator.request", { test: "file-mode" }));
-    assert.notEqual(statSync(dbPath).ino, inode, "the write renamed a new file over the store");
-    assert.equal(statSync(dbPath).mode & 0o777, 0o600);
-    // The child inherits umask 022, so a missing mkdir mode would show as 755.
-    const dir = path.join(mkdtempSync(path.join(os.tmpdir(), "zold-db-mode-")), "data");
-    const run = spawnSync(
-      process.execPath,
-      ["--import", "tsx", "-e", `import("./services/api/src/store/db.ts").then((m) => m.initStore())`],
-      { cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, TRANSF_DB_PATH: path.join(dir, "db.json") }, encoding: "utf8" },
-    );
-    try {
-      assert.equal(run.status, 0, run.stderr);
-      assert.equal(statSync(dir).mode & 0o777, 0o700);
-      assert.equal(statSync(path.join(dir, "db.json")).mode & 0o777, 0o600);
-    } finally {
-      rmSync(path.dirname(dir), { recursive: true, force: true });
-    }
-  } finally {
-    process.umask(oldUmask);
-  }
-});
 
 console.log("secret files");
 await check("a new operator enrolment file, and one over a stale 0644 file, is mode 600 under umask 022", async () => {
@@ -993,7 +938,7 @@ if (!existsSync(path.join(AGE_DIR, "age"))) {
   });
 }
 
-console.log("backup-db.sh and secrets.sh against fake age and tar (a throwaway copy of scripts/)");
+console.log("secrets.sh against fake age and tar (a throwaway copy of scripts/)");
 // The scripts find age under their own ROOT/.toolchain, so each case runs a
 // copy of them in a temp dir whose .toolchain holds a fake age: "ciphertext"
 // is a header plus base64, so a plaintext marker never appears in it, and
@@ -1041,7 +986,7 @@ function operatorCopy() {
   const root = mkdtempSync(path.join(os.tmpdir(), "zold-operator-"));
   const scripts = path.join(root, "scripts");
   mkdirSync(scripts);
-  for (const f of ["_age.sh", "backup-db.sh", "secrets.sh", "with-env-fd.mjs", "env-set.mjs", "unseal-check.mjs"]) copyFileSync(new URL(`./${f}`, import.meta.url), path.join(scripts, f));
+  for (const f of ["_age.sh", "secrets.sh", "with-env-fd.mjs", "env-set.mjs", "unseal-check.mjs"]) copyFileSync(new URL(`./${f}`, import.meta.url), path.join(scripts, f));
   const ageDir = path.join(root, ".toolchain", "age-v1.3.2", "age");
   mkdirSync(ageDir, { recursive: true });
   writeFileSync(path.join(ageDir, "age"), FAKE_AGE, { mode: 0o755 });
@@ -1096,81 +1041,6 @@ function tarball(entries: { name: string; type?: "0" | "1" | "2" | "5"; link?: s
   return gzipSync(Buffer.concat(blocks));
 }
 
-await check("backup-db.sh writes one owner-only encrypted file into an owner-only dir, whatever the caller's umask", () => {
-  const t = operatorCopy();
-  try {
-    const store = path.join(t.root, "data", "db.json");
-    mkdirSync(path.dirname(store));
-    writeFileSync(store, `{"users":[{"name":"${MARK}"}]}`);
-    mkdirSync(path.join(t.root, ".local-backups"), { mode: 0o755 });
-    chmodSync(path.join(t.root, ".local-backups"), 0o755);
-    const r = spawnSync("bash", ["-c", `umask 000; exec bash "$0"`, path.join(t.root, "scripts", "backup-db.sh")], {
-      encoding: "utf8", env: { PATH: process.env.PATH, HOME: t.root },
-    });
-    assert.equal(r.status, 0, r.stderr);
-    const files = t.ls(path.join(t.root, ".local-backups"));
-    assert.equal(files.length, 1, files.join(","));
-    assert.match(files[0], /^db-\d{8}T\d{6}Z\.json\.age$/);
-    assert.equal(statSync(path.join(t.root, ".local-backups")).mode & 0o777, 0o700);
-    assert.equal(statSync(path.join(t.root, ".local-backups", files[0])).mode & 0o777, 0o600);
-    assert.deepEqual(t.holding(MARK), [store], "the plaintext is anywhere but the store");
-  } finally { t.done(); }
-});
-await check("backup-db.sh: a failing or full-disk age leaves no backup, no .tmp and no plaintext", () => {
-  for (const mode of ["fail", "enospc", "plaintext-enospc"]) {
-    const t = operatorCopy();
-    try {
-      const store = path.join(t.root, "db.json");
-      writeFileSync(store, `{"users":[{"name":"${MARK}"}]}`);
-      const r = t.run("backup-db.sh", [], { TRANSF_DB_PATH: store, FAKE_AGE_ENC: mode });
-      assert.notEqual(r.status, 0, `${mode}: ${r.stdout}`);
-      assert.doesNotMatch(r.stdout, /wrote/, mode);
-      assert.deepEqual(t.ls(path.join(t.root, ".local-backups")), [], `${mode} left a file behind`);
-      assert.deepEqual(t.holding(MARK), [store], `${mode} left plaintext behind`);
-    } finally { t.done(); }
-  }
-});
-await check("backup-db.sh twice in the same second refuses the second and keeps the first", () => {
-  const t = operatorCopy();
-  try {
-    t.fake("date", "#!/bin/sh\necho 20261126T120000Z\n");
-    const store = path.join(t.root, "db.json");
-    writeFileSync(store, '{"users":[{"name":"first"}]}');
-    assert.equal(t.run("backup-db.sh", [], { TRANSF_DB_PATH: store }).status, 0);
-    const out = path.join(t.root, ".local-backups", "db-20261126T120000Z.json.age");
-    const first = readFileSync(out, "utf8");
-    writeFileSync(store, '{"users":[{"name":"second"}]}');
-    const r = t.run("backup-db.sh", [], { TRANSF_DB_PATH: store });
-    assert.notEqual(r.status, 0, r.stdout);
-    assert.match(r.stderr, /exists/);
-    assert.equal(readFileSync(out, "utf8"), first, "the first backup was replaced");
-    assert.deepEqual(t.ls(path.join(t.root, ".local-backups")), ["db-20261126T120000Z.json.age"]);
-  } finally { t.done(); }
-});
-await check("backup-db.sh: an ln failure that is not a same-second clash prints the real error, and leaves no backup or .tmp", () => {
-  const t = operatorCopy();
-  try {
-    t.fake("ln", "#!/bin/sh\necho \"ln: $2: Operation not supported\" >&2\nexit 1\n");
-    const store = path.join(t.root, "db.json");
-    writeFileSync(store, '{"users":[]}');
-    const r = t.run("backup-db.sh", [], { TRANSF_DB_PATH: store });
-    assert.notEqual(r.status, 0, r.stdout);
-    assert.match(r.stderr, /Operation not supported/);
-    assert.doesNotMatch(r.stderr, /this second|run it again/);
-    assert.deepEqual(t.ls(path.join(t.root, ".local-backups")), []);
-  } finally { t.done(); }
-});
-await check("backup-db.sh refuses with no store, no recipients or no age, and writes nothing", () => {
-  const t = operatorCopy();
-  try {
-    assert.match(t.run("backup-db.sh", [], { TRANSF_DB_PATH: path.join(t.root, "missing.json") }).stderr, /no database/);
-    writeFileSync(path.join(t.root, "db.json"), "{}");
-    assert.match(t.run("backup-db.sh", [], { TRANSF_DB_PATH: path.join(t.root, "db.json"), AGE_RECIPIENTS_FILE: path.join(t.root, "none") }).stderr, /no recipients/);
-    rmSync(path.join(t.root, ".toolchain"), { recursive: true });
-    assert.match(t.run("backup-db.sh", [], { TRANSF_DB_PATH: path.join(t.root, "db.json") }).stderr, /age is not installed/);
-    assert.deepEqual(t.ls(path.join(t.root, ".local-backups")), []);
-  } finally { t.done(); }
-});
 await check("secrets.sh encrypt and seal: a failing age or tar leaves no .tmp, no output file and no plaintext copy", () => {
   for (const [what, env, fakeTar] of [["encrypt/enospc", { FAKE_AGE_ENC: "enospc" }, false], ["encrypt/plaintext-enospc", { FAKE_AGE_ENC: "plaintext-enospc" }, false],
     ["seal/enospc", { FAKE_AGE_ENC: "enospc" }, false], ["seal/tar fails", {}, true]] as const) {
@@ -1507,7 +1377,5 @@ await check("capabilities.moneriumOAuth is false without a data encryption key: 
   assert.equal(oauthWith(undefined), "false");
   assert.equal(oauthWith(`k1:${randomBytes(32).toString("base64")}`), "true");
 });
-
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log("\nsecurity hardening: all checks passed");

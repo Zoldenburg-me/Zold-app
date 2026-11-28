@@ -68,7 +68,6 @@ try {
     }).status,
     0,
   );
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
   await initStore();
 
   console.log("2/3 quote records the locked rate...");

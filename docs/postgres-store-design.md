@@ -4,19 +4,19 @@ Board #166. Not yet approved by the owner. Code references were checked against
 main 9f905eb (2026-11-25). Paths are under `services/api/src/` unless they
 start with `scripts/`.
 
-The store moves from `db.json` straight to Postgres, with no SQLite step.
-The API and Postgres run together on one Oracle Cloud ARM host (Ampere,
-aarch64), Postgres on its unix socket only with no database port open, and
-everything moves off Akash (§7). This note does not reopen either choice.
+The store is Postgres, with no SQLite step and no file store. The API and
+Postgres run together on one Oracle Cloud ARM host (Ampere, aarch64),
+Postgres on its unix socket only with no database port open (§7). This note
+does not reopen either choice.
 The `@zold/accept` hosted hub's database (`hub.db` in
 Agentic-payment-protocol) moves into the same Postgres server, in its own
 `hub` database and roles (§7.2, slice S9).
 
 **What this note decides:** one table per collection, typed key columns
 generated from a JSONB document, uniqueness enforced by the database, an
-async store with `store.tx`, a JSON backend and a Postgres backend behind one
-interface until cut-over, PGlite for the offline suites and a real Postgres 17
-for the concurrency tests, plain numbered SQL migrations, an outbox for
+async store with `store.tx`, one backend over Postgres or PGlite (PGlite for
+local runs and the offline suites) and a real Postgres 17 for the
+concurrency tests, plain numbered SQL migrations, an outbox for
 webhooks, a ledger whose rows cannot be deleted and whose every change is kept,
 one API process per deployment, enforced at start, two Postgres clusters (one
 per deployment) on unix sockets with peer authentication on the Oracle host,
@@ -24,27 +24,20 @@ pgBackRest PITR to OCI Object Storage in two regions plus daily dumps the host
 cannot delete, a rebuild path for losing the host, the hub in its own
 database on the same server, and the slices of §8. It assumes the owner provides
 the OCI account (§7). **What it leaves to the owner:** the recovery-time
-target, whether to lock the dump bucket's retention rule, and when to cut
-over (§9).
+target and whether to lock the dump bucket's retention rule (§9).
 
 ## 0. What exists today
 
-- `store/db.ts` holds one `Db` object (`db.ts:52-120`, 33 collections) in
-  memory. Every write serialises the whole object, fsyncs it and renames it
-  over `data/db.json` (`persist`, `db.ts:452-484`). A failed write exits the
-  process, so memory never serves a change the disk refused (`db.ts:471-483`).
-- `batched(fn)` (`db.ts:489-504`) folds a block of writes into one file write
-  and refuses an async `fn`. It is called at 9 places (§3).
-- `store.ts` is the only code that touches `db`. It has 84 `persist()` calls.
-  Its getters (`store.users`, `store.transfers`, … `store.ts:143-157`,
-  `:651`, `:678`, `:1033-1062`) hand out the live arrays, and every `find…`
-  hands out the live row.
-- Correctness rests on one fact: a handler is not interrupted between a read
-  and a write unless it awaits. The claim methods say so in their comments
-  (`claimAuthorization` `store.ts:502-521`, `addSafeOpSignature` `:338-353`,
-  `claimDraftExecution` `:1222-1248`, `holdDailyCap` `:453-481`).
-- Migrations run at every load and are idempotent (`initStore`,
-  `db.ts:171-225`).
+- `store.ts` holds the methods and is the only code that touches the
+  database. Behind it is one backend, `store/pg/backend.ts`, over
+  `DATABASE_URL` (§4): Postgres 17, or PGlite for local runs and the
+  suites. The collections and their row types are `store/collections.ts`
+  (`Db`) and `store/types.ts`; the `StoreMethods` interface and the
+  transaction scope are `store/backend.ts`.
+- Every method is async and returns copies. `store.tx` runs a block of
+  reads and writes in one Postgres transaction (§3).
+- The schema is numbered SQL files in `services/api/migrations/`, applied by
+  the deploy; PGlite is migrated on open (§4).
 - Stored credentials are sealed per field with AES-256-GCM and an AAD of
   `purpose|table|rowId|field` (`crypto-at-rest.ts:1-22`). The `table` in that
   AAD is the collection name, e.g. `shopifyConnections`
@@ -66,7 +59,7 @@ CREATE TABLE <name> (
 ```
 
 The row shape in `store/types.ts` and `domain/types.ts` stays the source of
-truth. `doc` holds the whole row as the JSON backend has it, as `json`,
+truth. `doc` holds the whole row as `store/types.ts` shapes it, as `json`,
 not `jsonb`: `jsonb` reorders object keys, and callers compare rows with
 `JSON.stringify` (`mergeStatementLines`, `bookkeeping/statement.ts:583`,
 `:588`), so a row read back from `jsonb` would look changed. `json` keeps the
@@ -80,8 +73,6 @@ Why this shape for slice 1:
 
 - A generated column cannot disagree with `doc`. Two copies of one fact,
   written by hand, can.
-- The importer (§6) writes `doc` as it is in `db.json`, and the export back
-  is `SELECT doc`. Round-trip checks compare like with like.
 - The store methods keep their bodies: read the doc, apply the same
   JavaScript, write the doc. The guards in them (`updateTransfer`'s refusal
   to move a final state backwards, `store.ts:525-540`) do not have to be
@@ -89,9 +80,8 @@ Why this shape for slice 1:
 - Unique constraints and indexes work on generated columns.
 
 Two more columns on every row table: `seq bigint GENERATED ALWAYS AS
-IDENTITY`, the row's position in the JSON array, so a method that returns
-"the first match" reads `ORDER BY seq` and gets the row the JSON backend
-would; and no generated timestamp column. A cast to `timestamptz` depends on
+IDENTITY`, the row's insertion order, so a method that returns "the first
+match" reads `ORDER BY seq` and gets the oldest match; and no generated timestamp column. A cast to `timestamptz` depends on
 the session's time zone, so Postgres refuses it in a generated column; the
 key columns hold the ISO text (`expires_at text`), and a query that compares
 with `now()` casts in its `WHERE`.
@@ -152,9 +142,8 @@ move byte for byte. "Credential" means a hash or code that grants access
 
 Rules for the table above:
 
-- A unique index goes in only where the importer finds no duplicate in the
-  live data. Where it finds one, the index is plain, the importer reports the
-  rows, and the duplicate is a finding for the lead, not something the
+- A unique index goes in only where the live data holds no duplicate.
+  Where it holds one, the index is plain, and the duplicate is a finding for the lead, not something the
   migration repairs. `0001_init.sql` (S1) has the unique keys today's store
   methods already rely on (credential ids, token hashes, slugs, codes,
   handles, `shop`, the dedupe ids, the crypto-deposit key, one live receipt
@@ -166,11 +155,9 @@ Rules for the table above:
   no backing user (S3; `accountsAtAddress` reports two accounts at one
   address as unbookable, `bookkeeping/money-in.ts:42`), and `(org_id, number)`
   on invoices (S2).
-- Foreign keys are `ON DELETE RESTRICT`. The same rule: added only where the
-  importer finds no orphan, so none is in the schema yet. The pre-import
-  report (§6) lists the orphans of every key in the FK column; a key goes in
-  by its own migration once the reports on the testnet and mainnet copies
-  show none for it. `transfers.quote_id → quotes` cannot be one while quotes
+- Foreign keys are `ON DELETE RESTRICT`. The same rule: none is in the
+  schema yet; a key goes in by its own migration once a query on the live
+  database shows no orphan for it. `transfers.quote_id → quotes` cannot be one while quotes
   are pruned (:429-430): a transfer outlives its quote by design.
 - **The `table` in a sealed field's AAD stays the collection name**
   (`shopifyConnections`, not `shopify_connections`), and `rowId` stays the
@@ -192,9 +179,7 @@ user first (`routes/payment-page.ts:233-239`), so two per-table unique
 indexes are not enough: a user and an org could each claim one handle and the
 org's page would never be served. Every store method that sets or clears a
 `paymentPage.handle` writes `payment_handles` in the same transaction; the
-primary key refuses the second claim whichever table it comes from. The
-importer fills it from both collections and reports a handle held by both as
-a finding.
+primary key refuses the second claim whichever table it comes from.
 
 ## 2. The async problem
 
@@ -345,7 +330,7 @@ The table below is built in S3 (money paths on Postgres, `check:pg`).
 The paths below are not covered by rule 1 alone. "Today" says whether the
 window is open now (an await between check and write) or opens with S2 (the
 handler is synchronous from check to write today). The slice is where the
-store-level rule and its test land; every test runs on JSON in `check` and
+store-level rule and its test land; every test runs on PGlite in `check` and
 in parallel on Postgres 17 in `check:pg`.
 
 | Path | Today | Store-level rule | Test | Slice |
@@ -402,11 +387,7 @@ queue does, and a round-trip test compares the decoded operation with the
 original (`scripts/_store-suite.ts`). The approval reads it
 (`findPendingExecution`), deletes it in the same transaction as the claim
 (`claimAuthorization`, `claimCryptoSend`), and expired rows are pruned when
-the next is written. On db.json the same store methods keep it in memory,
-so after a restart there is nothing to approve: a crypto send answers 410
-(`routes/crypto-sends.ts`), and a transfer's debit leg refuses for want of
-a passkey-approved execution (`orchestrator.ts` `submitSafeExecution`), so the
-transfer fails with nothing debited. The other pending maps in `http/pending.ts` (Safe deployments,
+the next is written. The other pending maps in `http/pending.ts` (Safe deployments,
 Monerium link signatures) stay in memory: a restart asks the user to repeat a
 setup step and moves no money. The checkout-webhook retries are outbox rows
 (§5). `capHolds` (`store.ts`) and `relaying` are in the
@@ -415,28 +396,19 @@ invariant above.
 
 ## 3. Store API
 
-Today: 1,256 `store.…` uses in 109 files under `services/api/src` (outside
-`store.ts` and `store/`), and 2,028 in 79 test scripts under `scripts/`.
-`store.findUser` alone is 155 of them, `store.updateUser` 64,
-`store.updateTransfer` 45. `store.batched(` is called at:
-`wallet-sync/sync.ts:300`, `wallet-sync/revalue.ts:82`,
-`bookkeeping/writer.ts:260`, `bookkeeping/issue.ts:116`, `routes/users.ts:268`,
-`routes/orgs.ts:1147`, `:1244`, `:1281`, `routes/business/income-invoices.ts:272`,
-plus `scripts/reencrypt-fields.ts:30`, which imports it from `store/db.js`.
-
 The shape:
 
 ```ts
-interface StoreBackend { /* every method of today's store, returning Promise<…> */ }
+interface StoreMethods { /* every store method, returning Promise<…> */ }   // store/backend.ts
 
 store.findUser(id): Promise<User | undefined>
 store.updateUser(id, patch): Promise<User>
-store.tx<T>(fn: (t: Tx) => Promise<T>): Promise<T>   // replaces batched
+store.tx<T>(fn: (t: Tx) => Promise<T>): Promise<T>
 // t has the same methods, bound to the transaction, plus
 t.lockUser(id) / t.lockKey(key)                      // FOR UPDATE / advisory lock
 ```
 
-- `store.tx` replaces `batched`. Inside it, `await` is allowed; partner and
+- Inside `store.tx`, `await` is allowed; partner and
   chain calls are not, and refuse at run time: `fetch` (which the adapters
   and viem's HTTP transport use), `writeAndWait` and the Horizon client throw
   while a transaction is open (`refuseInTx`, `store/backend.ts`), whatever
@@ -478,8 +450,7 @@ t.lockUser(id) / t.lockKey(key)                      // FOR UPDATE / advisory lo
   scans for #166.
 - **Rows are copies.** The Postgres backend returns parsed JSON, never a live
   object. Code that mutates a row and relies on a later write finds that out
-  only on Postgres. So in S2 the JSON backend returns `structuredClone`d rows
-  too. One known case: `applyPayment` merges into the stored row in place
+  only on Postgres. One known case: `applyPayment` merges into the stored row in place
   (`payment-requests.ts:551`) and `record()` then writes `r.payments`
   (`routes/payment-requests.ts:567`); S3 moves it into the store method.
   Copies make the other case visible too: a caller that builds an array or
@@ -491,61 +462,28 @@ t.lockUser(id) / t.lockKey(key)                      // FOR UPDATE / advisory lo
 - Listeners (`onTransferStateChange`, `onPaymentRequestStateChange`) run
   inside the write that moved the state, on a copy of the row, and return
   what to put in the outbox; the store writes it in the same transaction
-  (JSON: the same file write). A listener does no I/O. `onOutboxWritten`
+  A listener does no I/O. `onOutboxWritten`
   listeners run after the commit and kick the worker.
-
-The JSON backend after S2 is today's code behind the interface, with the
-methods synchronous inside and one process-wide async mutex in front of
-**every** method, reads included:
-
-- A call outside a transaction takes the mutex, runs, persists before it
-  releases (a write), and returns. It cannot run while a `store.tx` holds the
-  mutex, so it never reads a transaction's half-made changes, and its own
-  write is on disk before it returns, as today.
-- `store.tx` holds the mutex from start to end. Calls on its `t` run without
-  taking it again. The file is written once at the end. No other call's write
-  is folded into it: nothing else runs meanwhile, which is the difference
-  from reusing `batched`'s global depth counter.
-- A callback that throws: the writes it made are persisted, as `batched` does
-  today. The JSON backend has no rollback; the Postgres backend rolls back.
-  That difference is why §3 step 3 moves each check-then-write into one store
-  method that checks before it writes.
-
-Behaviour does not change; only the call sites gain `await`, and requests
-that used to interleave between synchronous calls now queue behind a
-transaction. The JSON suites assert both: a read issued while a `store.tx`
-callback awaits does not resolve until the transaction has ended, and then
-returns its committed state, never a half-made one; and a write outside a
-transaction is on disk when it resolves.
-
-Mechanical order for S2 (each step leaves `npm run check` green):
-
-1. Add the interface and make every method `async` on the JSON backend.
-   TypeScript then marks every caller that uses a result without `await`.
-2. Convert leaf modules first (`users/`, `domain/`, `http/`), then
-   `adapters/`, `bookkeeping/`, `wallet*/`, `orchestrator.ts`,
-   `transfers/build.ts`, then `routes/`. A function that gains an `await`
-   becomes `async`, and its callers follow.
-3. Before converting a caller listed in §2, move its check-then-write into
-   one store method or a `store.tx` first, in the same commit. The window that
-   was synchronous must not open on the JSON backend either.
-4. Convert the test scripts last (`initStore()` → `await initStore()`,
-   reads awaited).
-5. Remove `batched` and the sync `persist` export; move
-   `scripts/reencrypt-fields.ts` to `store.tx`.
 
 ## 4. Backends and tests
 
-- **One interface, two backends** until cut-over: `STORE_BACKEND=json`
-  (default until S8) or `postgres` with `DATABASE_URL`, on any chain; on a
-  real-money chain the pool's TLS rule below decides which hosts it takes. On `postgres` the API takes the start lock (§2) before it
+- **One backend**, `store/pg/backend.ts`, over `DATABASE_URL`, on any chain;
+  on a real-money chain the pool's TLS rule below decides which hosts it
+  takes. Under `NODE_ENV=production` the API refuses to start without
+  `DATABASE_URL` (and without `TRANSF_DATA_DIR`, which then holds only the
+  operator enrolment file), and refuses `pglite:`. Outside production an
+  unset `DATABASE_URL` is `pglite:<data dir>/pglite`, so `npm run api` keeps
+  its database. On Postgres the API takes the start lock (§2) before it
   reads the store, then checks the schema (`assertSchemaCurrent`,
   `store/pg/migrate.ts`): every migration file applied and unchanged, none
-  applied that it has no file for. It never migrates. The Postgres backend
+  applied that it has no file for. It never migrates. The backend
   takes `DATABASE_URL` and an optional `DATABASE_CA` (PEM path), nothing
   host-specific. A unix socket or loopback needs no TLS. Any other host on a
   real-money chain needs `sslmode=verify-full` and the CA, or the API refuses
   to start (§7).
+- **PGlite** (`pglite:memory` or `pglite:<dir>`) is Postgres 17 in WASM, in
+  process, migrated on open, one process per directory and no start lock.
+  `npm run dev` and the suites use `pglite:memory`.
 - **Driver:** `pg` (node-postgres, MIT, 8.x). Small, plain, a pool and
   parameterised queries; nothing else is needed.
 - **Offline suites on PGlite.** `@electric-sql/pglite` 0.4.6, Apache-2.0,
@@ -558,8 +496,7 @@ Mechanical order for S2 (each step leaves `npm run check` green):
   migration work" and wrong for "does the lock hold". It goes in
   `devDependencies` only and the backend adapts it by shape
   (`store/pg/sql.ts`), so production never loads it. `npm run check` runs
-  the store suite (`scripts/_store-suite.ts`) twice, JSON and PGlite, and
-  stays offline. Checked in S1 (`scripts/store-backend-test.ts`):
+  the store suite (`scripts/_store-suite.ts`) on PGlite and stays offline. Checked in S1 (`scripts/store-backend-test.ts`):
   generated columns, partial unique indexes, triggers, `FOR UPDATE` and
   advisory locks behave as on the server; a second holder of an advisory
   lock cannot be shown on one connection, so that case runs only in the
@@ -569,17 +506,16 @@ Mechanical order for S2 (each step leaves `npm run check` green):
   `TEST_DATABASE_URL`, creates a throwaway database and application role per
   run (so its role needs `CREATEDB` and `CREATEROLE`) and runs §2's
   tests with real parallel connections, the API's as the application role. It runs on the local
-  `postgresql@17` on this Mac and on Florentine's Linux VM; S3 adds it to the
-  production workflow before cut-over. Not part of the offline `check`.
+  `postgresql@17` on this Mac and on Florentine's Linux VM. Not part of the
+  offline `check`.
 - **Migrations:** plain numbered SQL files (`services/api/migrations/0001_init.sql`,
   …) and a runner of about 50 lines in `store/pg/migrate.ts`: one transaction
   per file, a `schema_migrations(version, sha256, applied_at)` row each, and a
   refusal when an applied file's hash changed. No library: the schema is
   small, the files are reviewable as SQL, and a migration tool would be one
   more dependency on the money path for features we do not use (down
-  migrations; we roll forward). The load-time JS migrations in `initStore`
-  (`db.ts:215-221`) are run once by the importer and are not repeated on
-  Postgres.
+  migrations; we roll forward). There are no load-time JS migrations: a
+  change to the rows is a SQL migration.
 
 ## 5. Outbox and the append-only rows
 
@@ -598,9 +534,7 @@ is the receiver's idempotency key. A committed row kicks the worker, a retry
 kicks it when its backoff ends, and a tick runs at start and every 30 s.
 Delivered rows are pruned after 7 days; dead rows stay. A row of a kind no
 handler is registered for (the feature off in this process) is not claimed
-and waits. On db.json the outbox is the `outbox` collection, under the same
-mutex as every write, with the same methods and the same semantics in one
-process. Kinds in #166:
+and waits. Kinds in #166:
 
 - checkout-service hints (`checkout.hint`, `checkout-webhook.ts`): transfer
   and payment-request state changes and a merchant link's revoke, which is
@@ -642,7 +576,6 @@ work, not storage. What #166 enforces in the database:
   owned by the owner role); the application role may only read the table, and
   a trigger refuses `UPDATE` and `DELETE` on it. A save that writes the same
   text is not a change. The books can change; the change cannot be hidden.
-  `ledger_history` exists on Postgres only: the JSON backend keeps no history.
 
 **The application role's grants** are made by `SELECT zold_grant_app('<role>')`
 (`0006`), run by the owner role at deploy after the migrations, again after
@@ -668,139 +601,13 @@ only: quote and session pruning, Shopify delivery pruning,
 `removeAccountRule` (`store.ts:429-430`, `:735-739`, `:753`, `:896-900`,
 `:1197-1202`, `:1290-1295`, `:1320-1325`).
 
-## 6. Data migration and cut-over
+## 6. Rollback
 
-**Importer** (`scripts/pg-import.ts`, S5; the code is `store/pg/port.ts`):
-
-- Reads `db.json` with `loadMigratedSnapshot` (`store/db.ts`): the file as
-  `initStore` would serve it, the load-time migrations run in memory and
-  nothing written back. The raw file's SHA-256 is printed to name the input,
-  not compared. A file with a user who has no organisation yet is no stable
-  source (the migration gives them one under random ids, so every load is
-  another snapshot): the report says so, and import and verify refuse it
-  until the file has been loaded once by the JSON store. Session pruning
-  depends on the clock, so a verify run long after the import can find
-  `sessions` changed; the import verifies in the same run. For the same
-  reason a second import of one file is "nothing changed" only while no
-  session in it has died since the first; after that it is refused as
-  differing in `sessions`, and the first import stands. Import, verify and
-  export need `DATABASE_URL` (and `DATABASE_CA`) and no other deployment
-  setting: `store/db.ts` reads `config/env.ts`, not the config that loads the
-  signing keys.
-- `report <db.json>` needs no database and no deployment environment. It
-  lists what would break the import, each with the ids of the rows involved:
-  a duplicate for each unique key of the migrations (among them
-  `transfers.quote_id`, the unbacked account address and one Zoldenburg grace
-  period per user of `0003`, the issued invoice number of `0002`, and the
-  `payment_handles` namespace across users and organisations;
-  `pg-import-test` checks that every unique index of the migrations is
-  mirrored, and that the database refuses each duplicate the report finds);
-  a missing or duplicate id; a deposit without `logIndex`, `chainId` or `txHash` or with
-  a `logIndex` that is not an integer (`0005`, `0008`); a daily-cap amount
-  (`transfers.sendEur`, `cryptoSends.capEur`) that is not a finite number
-  (JSON writes NaN and Infinity as `null`); a cursor block or an outbox row
-  the typed columns refuse (the outbox check is the shape: an `attempts` past
-  the `integer` range or a date that does not exist passes it, and the insert
-  refuses the row, rolling back); a collection the schema has no table for,
-  or of the wrong shape, and a row that is not an object (the other rules
-  still run, so the report prints everything it found). Those
-  block the import. The orphans of each foreign key in §1.2 are listed too,
-  and do not block. Exit 1 when anything blocks.
-- `import <db.json>` runs the report and refuses on any blocking finding,
-  then refuses a schema that is not current and a target where an API holds
-  the start lock (it holds that lock until it is done, so no API starts
-  meanwhile). It writes every row in one transaction, in stored order, plus
-  `payment_handles` and `operator_credentials`, then reads everything back in
-  the same transaction and compares counts and hashes before the `COMMIT`. A
-  failed insert names the collection, the row id and the constraint or
-  SQLSTATE, never the driver's message (it quotes the value), and rolls back:
-  the target stays empty. Idempotent: a target that already holds exactly
-  this snapshot is left as it is and the run says so; any other non-empty
-  target is refused.
-- **Verify both ways** (`verify <db.json>`, and inside every import and
-  export): per collection, the row count and a SHA-256 over the rows in
-  stored order (the JSON array's, `seq` on Postgres; the cursor map sorted by
-  chain), each in canonical JSON (sorted keys), so a reordered row fails as a
-  changed one does. Reordered keys inside a row do not: the import keeps
-  them by storing the text `JSON.stringify` wrote (`json`, §1.1;
-  `pg-import-test` compares `doc::text`), not the verify. The source side is the migrated snapshot, so both sides
-  hash the same data. `payment_handles` and `operator_credentials`, filled
-  from the rows, are compared with what the rows say. Verify holds the start
-  lock too, so it refuses while an API writes, and reads in one
-  `REPEATABLE READ, READ ONLY` transaction. `verify` is for an import source:
-  an export is checked as written by `pg-export.ts --verify`, the export's
-  own check run again. Through the load-time migrations an export would not
-  come back unchanged: a signup on Postgres has no organisation yet (only the
-  JSON load makes one), so `verify` refuses it as unstable, and a dead
-  session not yet pruned mismatches `sessions`.
-- Never prints a row. Output is collection names, counts, hashes and row ids.
-
-**Export** (`scripts/pg-export.ts`): every collection in the `Db` shape,
-read as the Postgres store reads it (`listCollection`), in one
-`REPEATABLE READ, READ ONLY` transaction that holds the start lock, so it
-refuses while an API runs. Still under the
-lock it writes the file owner-only, reads it back and verifies it against
-Postgres, and only then links it and the history file under their names,
-both or neither: it refuses to overwrite a file and leaves none behind when
-it fails. The db.json is plain, as the JSON backend serves it: it is written
-only to the data directory it is served from, or encrypted at once with
-`scripts/backup-db.sh` (AGENTS.md: no unencrypted copy). It is the rollback path and the test of the importer. The
-`Db` shape has `outbox` (the JSON backend keeps one) but no place for
-`ledger_history`, `cap_holds` or `pending_executions`; every `outbox` row goes
-into `db.json`'s `outbox` (the dead ones are listed), and `ledger_history`
-goes to its own age-encrypted file (`--ledger-history`, to the recipients of
-`scripts/_age.sh`, which pins the linux-arm64 build for the Oracle host).
-With history rows and no such file, the export refuses.
-
-**Cut-over** (the runbook is `docs/oracle-host.md`; the owner picks the time). The
-API and the data move together, from the Akash lease to the Oracle host
-(§7). app.zoldhq.com has moved; zoldhq.com moves the same way:
-
-1. The Postgres 17 suite (`check:pg`) passes on the release's commit
-   against a scratch Postgres 17, such as the `oracle-host` workflow's; the
-   target cluster's `pg_hba` rejects the suite's temporary roles and
-   databases. On the Oracle host `npm run preflight` passes, and a restore
-   drill (§7) has been done once.
-2. Drain: no transfer, crypto send or safe op in a non-final state, and the
-   #167 condition (no no-reference SEPA transfer waiting).
-3. Stop writes: stop the API on the lease (it is the only writer).
-4. Copy `db.json` off the lease with `scripts/backup-db.sh` (age-encrypted).
-   Keep the lease and its volume, read-only, until step 8.
-5. On the Oracle host: import, then verify (counts and hashes both ways). A
-   mismatch stops the cut-over; start the lease again on JSON.
-6. Start the API on the Oracle host with `STORE_BACKEND=postgres` and
-   `DATABASE_URL`, wait for `/api/health`, then point the Cloudflare tunnel's
-   hostname at the new `cloudflared` (DNS does not change; §18.1).
-7. Smoke: sign in with the owner's passkey, read balances and the last
-   transfers, list the audit. No money moves in the smoke.
-8. Close the lease only after the owner says so.
-
-**Rollback:** while nothing has been written on Postgres and the lease is
-still kept, point the tunnel back at the lease and start it on its
-`db.json`. After Postgres has taken writes, or once the lease is closed (as
-mainnet's is):
-
-1. Drain as in step 2 above, then **stop writes**: stop the API unit on the
-   Oracle host (the outbox worker runs in it), set the application role
-   `NOLOGIN`, and check `pg_stat_activity` shows no session of it. Only then
-   export, so no payment or job commits after the snapshot.
-2. **Outbox:** let the worker deliver every due row before the stop. Rows
-   still pending go into the exported `db.json`'s `outbox`, and the JSON
-   backend's worker delivers them; dead rows are reported to the lead.
-3. **Ledger history:** exported to its own encrypted file. The JSON backend
-   keeps no history, so ledger edits made after rollback are not recorded
-   there, as today. The Postgres database itself is kept as it stood at the
-   stop, application role `NOLOGIN`, until the owner deletes it, so nothing
-   it recorded is lost.
-4. `cap_holds` and `pending_executions` are dropped: holds expire anyway, and
-   an approval in flight answers 410 and the user starts it again.
-5. Export (it verifies the file against Postgres, counts and hashes, before
-   it names it; `pg-export.ts --verify` runs that check again), then start
-   a JSON API on that `db.json` (the old lease if it is still kept, else a
-   new lease or host with the deployment's environment) and point the
-   tunnel at it.
-
-The encrypted `db.json` copies are kept until the owner deletes them.
+A point-in-time restore of the cluster (§7.1, `docs/oracle-host.md`),
+never a redeploy of an older build: an older build refuses a schema ahead of
+its code (`assertSchemaCurrent`), so a bad migration is fixed forward with a
+new one. Writes after the restore target are lost; the reconciler reports
+the drift, and the owner tells the users the window.
 
 **Backups:** §7.
 
@@ -809,9 +616,7 @@ The encrypted `db.json` copies are kept until the owner deletes them.
 The API and Postgres run on the same host: the owner's Oracle Cloud (OCI)
 ARM server (Ampere, aarch64). Postgres is self-hosted, not a managed service,
 and listens on its unix socket only; no database port is open on the host or
-in OCI. Both deployments run here: app.zoldhq.com does, and zoldhq.com
-moves off its Akash lease by §6. A lease is kept, stopped and read-only,
-until the owner closes it (§6 step 8); mainnet's is closed.
+in OCI. app.zoldhq.com, the one deployment, runs here.
 
 - **The account is the owner's.** The owner provides the OCI account: its
   type, its EU region and second backup region, and Oracle's Data
@@ -989,7 +794,7 @@ until the owner closes it (§6 step 8); mainnet's is closed.
   call (§9).
 - pgBackRest over WAL-G: it encrypts the repository, has a `verify` command,
   and is in the same package repository as Postgres.
-- **Restore drill:** before the cut-over, then monthly per cluster, **onto a
+- **Restore drill:** monthly per cluster, **onto a
   new OCI instance**, not the running host. The drill must never write to
   the production repositories: its OCI user holds a **read-only** credential
   for the pgBackRest buckets (read and list, no create, overwrite or
@@ -1017,23 +822,19 @@ until the owner closes it (§6 step 8); mainnet's is closed.
   repositories lost), so the logical path is tried too; that month it
   compares against the dump's own check file, not an export from the live
   database, which has taken writes since. It times the database part, from "instance requested" to "verify
-  passed". The service part of the recovery target (API, tunnel, smoke) is
-  timed on testnet: once before the cut-over and then quarterly, testnet is
-  rebuilt for real onto a new instance (its old API stopped first), the
-  tunnel moved to it and the smoke run, and the time from "instance
-  requested" to "smoke passed" logged. Both times are logged on the board
-  with the result; either over the recovery-time target is a finding. Drill
+  passed", and logs it on the board with the result; over the recovery-time
+  target is a finding. The service part of the target (API, tunnel, smoke)
+  is untimed: there is no second deployment to rebuild for real. Drill
   instances are deleted afterwards.
-- **Off-box copy:** `scripts/backup-db.sh` gains a Postgres mode (`pg_dump`
-  piped to `age`) for a copy outside OCI, run by the owner.
+- **Off-box copy:** the daily dump (`pgops.sh <dep>-dump`, `pg_dump`
+  piped to `age`) in the dump bucket (above).
 - **Running it:** systemd units for each API, the hub and the cluster jobs
   (`scripts/oracle-host/systemd/`), restart on failure; `cloudflared` runs
   as its own package's unit, installed by the owner with the tunnel's
   token. Deploys keep today's pull model: `zold-deploy@<deployment>.timer`
   polls the public `production` branch every two minutes
   (`scripts/oracle-host/deploy.sh`), so nothing on GitHub holds a
-  credential for the host (§18.1). This replaces the Akash lease's pull
-  loop; the `production` workflow itself is unchanged.
+  credential for the host (§18.1).
 - **Toolchain:** Node 22.23.4 for linux-arm64. S7 checks that
   `npm ci --omit=dev` builds on aarch64 and that no dependency ships only an
   x64 binary (`scripts/oracle-host/toolchain-check.sh`; the production
@@ -1043,14 +844,14 @@ until the owner closes it (§6 step 8); mainnet's is closed.
 ### 7.1 Losing the host
 
 API and database share the host, so a dead instance, a reclaimed one or a
-lost boot volume is a full outage of both deployments. S7 writes this as a
+lost boot volume is a full outage. S7 writes this as a
 section of the runbook and as a provisioning script, `scripts/oracle-host/`,
 that the drill runs.
 
 **Target (the owner's):** service back within
 **4 hours** of the decision to rebuild (RTO), losing at most the writes of
 the last minute before the host died (RPO, `archive_timeout`, while
-archiving keeps up, §7). Testnet follows mainnet, within a further 4 hours.
+archiving keeps up, §7).
 If both pgBackRest repositories are lost too, the fallback is the last daily
 dump in the retention bucket (§7), and the loss window is up to a day.
 
@@ -1059,7 +860,7 @@ repositories (both regions), the dump bucket, the repository passphrases, an
 age-encrypted copy of each deployment's environment file, and the Cloudflare
 tunnel, all held by the owner; the code is on GitHub (`production`).
 
-Rebuild, mainnet first, then testnet the same way:
+Rebuild:
 
 1. Create an Ampere A1 instance from the same image in the same (or the
    second) EU region; attach one block volume per cluster for its data
@@ -1246,8 +1047,7 @@ on its functions through `PUBLIC`, whatever is revoked from its own role.
 
 ## 8. Slices
 
-Each slice is one PR, mergeable on its own with main green. The JSON backend
-stays the default until the cut-over.
+Each slice is one PR, mergeable on its own with main green.
 
 | Slice | What | Owner needed |
 |---|---|---|
@@ -1259,23 +1059,20 @@ stays the default until the cut-over.
 | S3b2 | `pending_executions` (`0004`), the deposit `CONVERTING` reserve with partials under rule 2, the Zoldenburg `RELAYING` status for the relay and the finalisation, and their §2 tests; the outbound-intent cut connection, the imported-wallet proof, the ledger writers and two owners connecting one account, in parallel on Postgres 17 | — |
 | S4a | Migration `0006`: the outbox and its worker (checkout hints, the merchant-link revoke hint, PAID hooks), on both backends; audit and no-delete triggers; `ledger_history`; the application role's grants (`zold_grant_app`), with the store suite and the API suites run as that role in `check:pg` | — |
 | S4b | Identity and recovery: `session_epoch`, the ceremony-challenge audit of the 9 callers, the Candide and Turnkey reserve statuses, the Monerium token compare in the store; their tests on JSON and Postgres 17 | — |
-| S5 | Importer, export, verify and the pre-import report (§6); migration `0008`: `cap_holds` refuses `'Infinity'`, the deposit key's `chain_id` and `tx_hash_lc` are `NOT NULL`. Tests on PGlite in `check` and on Postgres 17 in `check:pg`. Before S8: run the report against copies of the testnet and the mainnet `db.json` (`npm run pg-import -- report <copy>`) and record the counts per rule on the board: a blocking finding there refuses the import, and an orphan decides whether its foreign key goes in (§1.2) | — |
+| S5 | The import of app.zoldhq.com's data onto Postgres; migration `0008`: `cap_holds` refuses `'Infinity'`, the deposit key's `chain_id` and `tx_hash_lc` are `NOT NULL` | — |
 | S6 | Docs: AGENTS.md (where the code lives, secrets and storage), `docs/running-locally.md` (local Postgres, `check:pg`), technical-architecture §18.1, `docs/roadmap.md`, `docs/status.md` | — |
-| S7a | The Oracle host's repository parts (§7, §7.1, §7.2): `scripts/oracle-host/` (provisioning script, idempotent, with `--rebuild` for a new host; the database step and its checks; the table check; the hub watchdog; the cluster jobs: archiver, disk and hub-size alerts with the hub write stop, the daily dump with its check files, pgBackRest backups; the deploy pull loop; the aarch64 toolchain check; systemd units and timers; `host.env.example`), the deploy's migration command (`npm run db:migrate`, kept on `production`), the linux-arm64 `age` pin, a manual arm64 workflow (`oracle-host.yml`, no secret), the runbook `docs/oracle-host.md` (deploy and fix forward, cut-over, host loss, restore drill, hub-only restore, write stop). Each cluster is made with `pg_createcluster --encoding=UTF8` and a UTF-8 locale (the email key's `\u` escapes and `lower()` depend on them, `0003`). Tests: `npm run check` (every script parses, the rendered config, the units' hardening) and `check:pg` (the SQL on Postgres 17 under per-run names, and a throwaway cluster on the rendered `pg_hba`/`pg_ident`) | — |
-| S7b | On the host, from S7a's scripts: provisioning both clusters, the toolchain check, `pgbackrest check` with both repositories, the one-repository-down test (block `repo2`, watch `pg_wal` and `pg_stat_archiver`, write the result in §7), the alerts firing once each, a dump object refused overwrite and delete by its credential, the first restore drill onto a new instance and the first testnet rebuild, both timed against the recovery-time target, and the console check for an idle-reclamation notice | the OCI account, buckets, keys and passphrases (`host.env`); host access |
-| S8 | Cut-over (§6): app.zoldhq.com is on Postgres; zoldhq.com is next. Then `STORE_BACKEND=postgres` becomes the default; the JSON backend stays one release as the rollback path, then goes | the owner picks the time |
-| S9 | Hub on Postgres (§7.2), in Agentic-payment-protocol: `packages/hosted` ported from SQLite to the `hub` database S7 created, an import of the existing `hub.db` with a verify (row counts and hashes per table, as §6, and the isolation: `hub_app` cannot connect to Zold's database, cannot take an advisory lock in it, and holds no privilege outside `hub`; the same three checks run in the drill). Needs S7, not S8 | — |
+| S7a | The Oracle host's repository parts (§7, §7.1, §7.2): `scripts/oracle-host/` (provisioning script, idempotent, with `--rebuild` for a new host; the database step and its checks; the table check; the hub watchdog; the cluster jobs: archiver, disk and hub-size alerts with the hub write stop, the daily dump with its check files, pgBackRest backups; the deploy pull loop; the aarch64 toolchain check; systemd units and timers; `host.env.example`), the deploy's migration command (`npm run db:migrate`, kept on `production`), the linux-arm64 `age` pin, a manual arm64 workflow (`oracle-host.yml`, no secret), the runbook `docs/oracle-host.md` (deploy and fix forward, host loss, restore drill, hub-only restore, write stop). Each cluster is made with `pg_createcluster --encoding=UTF8` and a UTF-8 locale (the email key's `\u` escapes and `lower()` depend on them, `0003`). Tests: `npm run check` (every script parses, the rendered config, the units' hardening) and `check:pg` (the SQL on Postgres 17 under per-run names, and a throwaway cluster on the rendered `pg_hba`/`pg_ident`) | — |
+| S7b | On the host, from S7a's scripts: provisioning both clusters, the toolchain check, `pgbackrest check` with both repositories, the one-repository-down test (block `repo2`, watch `pg_wal` and `pg_stat_archiver`, write the result in §7), the alerts firing once each, a dump object refused overwrite and delete by its credential, the first restore drill onto a new instance timed against the recovery-time target, and the console check for an idle-reclamation notice | the OCI account, buckets, keys and passphrases (`host.env`); host access |
+| S8 | app.zoldhq.com on Postgres; the JSON store deleted from the code, so Postgres (or PGlite locally) is the one backend | — |
+| S9 | Hub on Postgres (§7.2), in Agentic-payment-protocol: `packages/hosted` ported from SQLite to the `hub` database S7 created, an import of the existing `hub.db` with a verify (row counts and hashes per table, and the isolation: `hub_app` cannot connect to Zold's database, cannot take an advisory lock in it, and holds no privilege outside `hub`; the same three checks run in the drill). Needs S7, not S8 | — |
 
 S2 is the largest (about 1,250 call sites and 2,000 in tests) and can be cut
 by directory if one PR is too big to review. S7 can run alongside S2-S5.
 
-S9 comes after S7 and can land before S8, so the §7.2 limits meet real hub load before Zold's cut-over. It is a PR on Agentic-payment-protocol, not on this repository; the hub code stays there for now, and its database, roles and limits come from S7's script here.
+S9 comes after S7. It is a PR on Agentic-payment-protocol, not on this repository; the hub code stays there for now, and its database, roles and limits come from S7's script here.
 
 ## 9. Owner questions
 
 1. **Dump retention lock:** lock the dump bucket's retention rule once S7
    has run it for a while? Locked, not even Oracle can shorten it; unlocked,
    an OCI administrator account can delete the rule (§7).
-2. **Cut-over time:** the owner's call (§6). Both deployments move by
-   import (§6), keeping their accounts, Safes and IBANs; neither starts
-   fresh. Mainnet has moved; testnet's time is open.

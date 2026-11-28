@@ -1,11 +1,12 @@
 /**
- * A send went out and the write recording it failed. A failed write exits the
- * process (store/db.ts), so the restart sees only what reached db.json. Can
+ * A send went out and the write recording it failed. A failed write is rolled
+ * back and the process exits, so the restart sees only what committed. Can
  * that restart refund money that left, or send it again?
  *
- * Each scenario is two real processes: `send` runs the real executor until the
- * named store write fails, and the process really exits; `restart` loads what
- * is on disk, tries to claim the authorization again and runs the sweeps twice.
+ * Each scenario is two real processes on one fresh PGlite directory, one after
+ * the other: `send` runs the real executor until the named transfer write
+ * fails, and the process really exits; `restart` opens that database, tries to
+ * claim the authorization again and runs the sweeps twice.
  * The chain is hardhat, reverted between scenarios so one's balances cannot pay
  * for another's refund. Partners are stubbed and their money-moving calls are
  * logged, so a resend is counted across both processes. A chain resend or refund
@@ -18,13 +19,9 @@
  */
 // Must be first: pins chain, keys and a throwaway database.
 import "./_local-chain.js";
-// Tests the JSON backend zoldhq.com runs until its cut-over (docs/oracle-host.md "Testnet cut-over"): a failed persist and the restart that reads db.json.
-process.env.STORE_BACKEND = "json";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -33,6 +30,7 @@ import { Account, Horizon, Keypair, WebAuth } from "@stellar/stellar-sdk";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { ENTRYPOINT_V9 } from "abstractionkit";
 import { hardhatNode } from "./_free-port.js";
+import { crashOnWrite } from "./_crash-on-write.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = fileURLToPath(import.meta.url);
@@ -45,7 +43,7 @@ const hasStep = (r: Row, step: string) => r.txs.some((x) => x.step === step);
 
 interface Scenario {
   kind: "sepa" | "cash" | "batch" | "refund" | "reverse-refund" | "anchor" | "anchor-ready";
-  /** The write that fails, seen with the change already in memory. `n` counts earlier writes that matched `seen`. */
+  /** The transfer write that fails, seen with its change made. `n` counts earlier writes that matched `seen`. */
   crashOn: (r: Row, n: number) => boolean;
   seen?: (r: Row) => boolean;
   /** Monerium answers the redeem with this status, and nothing crashes. */
@@ -401,10 +399,28 @@ async function stubPartners(logSend: (what: string) => void) {
   }) as typeof fetch;
 }
 
+/**
+ * The sweep leaves anything younger than ten minutes alone, and every store
+ * write stamps `updatedAt` now: age the transfer in SQL before the store opens
+ * the directory (one process per PGlite directory at a time).
+ */
+async function backdateTransfer() {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const pg = await PGlite.create(process.env.DATABASE_URL!.slice("pglite:".length));
+  const old = new Date(Date.now() - 11 * 60_000).toISOString();
+  const { rows } = await pg.query<{ id: string; doc: any }>("SELECT id, doc FROM transfers ORDER BY seq LIMIT 1");
+  for (const { id, doc } of rows) {
+    doc.updatedAt = old;
+    if (doc.auth?.authorizedAt) doc.auth.authorizedAt = old;
+    await pg.query("UPDATE transfers SET doc = $2::json WHERE id = $1", [id, JSON.stringify(doc)]);
+  }
+  await pg.close();
+}
+
 async function child(which: string, name: string) {
   const scenario = SCENARIOS[name];
+  if (which === "restart") await backdateTransfer();
   const { initStore, store } = await import("../services/api/src/store.js");
-  const dbm = await import("../services/api/src/store/db.js");
   const chain = await import("../services/api/src/chain.js");
   const orch = await import("../services/api/src/orchestrator.js");
   const { abis, addrs, deployerWallet, eur, orchestratorAddress, publicClient, usd, writeAndWait } = chain;
@@ -417,12 +433,7 @@ async function child(which: string, name: string) {
     publicClient.readContract({ address: token, abi: abis.MockToken, functionName: "balanceOf", args: [who] }) as Promise<bigint>;
 
   if (which === "restart") {
-    const t = dbm.db.transfers[0];
-    // The sweep leaves anything younger than ten minutes alone.
-    const old = new Date(Date.now() - 11 * 60_000).toISOString();
-    t.updatedAt = old;
-    if (t.auth?.authorizedAt) t.auth.authorizedAt = old;
-    dbm.persist();
+    const t = (await store.list("transfers"))[0];
     const user = (await store.findUser(t.userId))!;
     const reclaimed = await store.claimAuthorization(t.id);
     const safeBefore = await balance(addrs().eure, user.address as `0x${string}`);
@@ -529,8 +540,7 @@ async function child(which: string, name: string) {
   await store.addTransfer(base);
   if (base.state === "CREATED") await store.claimAuthorization(id);
 
-  // Arm: the real persist fails on the chosen write and really exits.
-  const realRename = fs.renameSync;
+  // Arm: the chosen transfer write rolls back and the process really exits.
   let seen = 0;
   let delivered = false;
   const realNow = Date.now;
@@ -574,24 +584,28 @@ async function child(which: string, name: string) {
       return { ...done, quote: { ...done.quote, expectedOut: done.quote.expectedOut + 1_000_000n } };
     };
   }
-  fs.renameSync = ((from: any, to: any) => {
-    const r = dbm.db.transfers.find((x) => x.id === id) as unknown as Row;
-    // The fake batch moves nothing, so its output lands here, after the executor read the balance before it.
-    if (scenario.kind === "batch" && r.state === "DEBITED" && !delivered) {
-      delivered = true;
-      const { delivered: out, coInflow } = scenario.batchUsdc ?? { delivered: 10, coInflow: 0 };
-      batchTx = mint(addrs().usdc, DEPOSIT, usd.toUnits(out)).then(async (hash) => {
-        if (coInflow) await mint(addrs().usdc, DEPOSIT, usd.toUnits(coInflow));
-        return hash;
-      });
-    }
-    if (scenario.feeDebitSec && !clockAhead && hasStep(r, orch.DEBIT_STEP.safeFee)) clockAhead = scenario.feeDebitSec * 1000;
-    const crash = scenario.crashOn(r, seen);
-    if (scenario.seen?.(r)) seen++;
-    if (crash) throw Object.assign(new Error("disk refused"), { code: "EIO" });
-    return realRename(from, to);
-  }) as typeof fs.renameSync;
-  syncBuiltinESMExports();
+  crashOnWrite(
+    store,
+    ["claimAuthorization", "updateTransfer", "appendTransferStep", "patchTransferSub", "resolveTransferReview"],
+    async (t) => (await t.findTransfer(id)) as unknown as Row | undefined,
+    (r) => {
+      const crash = scenario.crashOn(r, seen);
+      if (scenario.seen?.(r)) seen++;
+      return crash;
+    },
+    (r) => {
+      // The fake batch moves nothing, so its output lands here, after the executor read the balance before it.
+      if (scenario.kind === "batch" && r.state === "DEBITED" && !delivered) {
+        delivered = true;
+        const { delivered: out, coInflow } = scenario.batchUsdc ?? { delivered: 10, coInflow: 0 };
+        batchTx = mint(addrs().usdc, DEPOSIT, usd.toUnits(out)).then(async (hash) => {
+          if (coInflow) await mint(addrs().usdc, DEPOSIT, usd.toUnits(coInflow));
+          return hash;
+        });
+      }
+      if (scenario.feeDebitSec && !clockAhead && hasStep(r, orch.DEBIT_STEP.safeFee)) clockAhead = scenario.feeDebitSec * 1000;
+    },
+  );
 
   const safeBefore = await balance(addrs().eure, address);
   const t = (await store.findTransfer(id))!;
@@ -641,10 +655,10 @@ async function parent() {
     STELLAR_PASSPHRASE: "Test SDF Network ; September 2015",
     STELLAR_TREASURY_SECRET: Keypair.random().secret(),
   };
-  const run = (args: string[], dbPath: string, sendLog: string) =>
+  const run = (args: string[], dbDir: string, sendLog: string) =>
     spawnSync(process.execPath, ["--import", "tsx", SELF, ...args], {
       cwd: ROOT, encoding: "utf8", timeout: 120_000,
-      env: { ...env, TRANSF_DB_PATH: dbPath, SEND_LOG: sendLog },
+      env: { ...env, ZOLD_TEST_DATABASE_URL: `pglite:${dbDir}`, SEND_LOG: sendLog },
     });
   const failures: string[] = [];
   try {
@@ -663,7 +677,7 @@ async function parent() {
     for (const [name, scenario] of Object.entries(SCENARIOS)) {
       assert.equal(await rpc("evm_revert", [snapshot]), true, "chain revert failed");
       snapshot = await rpc("evm_snapshot");
-      const dbPath = path.join(dir, `${randomUUID()}.json`);
+      const dbDir = path.join(dir, randomUUID());
       const sendLog = path.join(dir, `${randomUUID()}.log`);
       appendFileSync(sendLog, "");
       appendFileSync(`${sendLog}.orders`, "");
@@ -673,7 +687,7 @@ async function parent() {
       const exact = (refundEur: number) =>
         (scenario.expect.refundEur === undefined || refundEur === scenario.expect.refundEur) &&
         (scenario.expect.orderCalls === undefined || orderCalls() === scenario.expect.orderCalls);
-      const send = run(["send", name], dbPath, sendLog);
+      const send = run(["send", name], dbDir, sendLog);
       if (scenario.redeemStatus || scenario.noCrash) {
         const [, state, refundedEur, usdcOut, hashed, steps, orderId, error] =
           send.stdout.match(/^NOCRASH .*ended (\w+), refunded €([\d.]+), usdcOut (\S+), hashed \[(.*?)\], steps \[(.*?)\], orderId (.*?): (.*)$/m) ?? [];
@@ -694,7 +708,7 @@ async function parent() {
         if (scenario.restartAfter) {
           // The restart must leave the row where the send put it: no second
           // order, no refund, no re-claim, and no order read without an id.
-          const restart = run(["restart", name], dbPath, sendLog);
+          const restart = run(["restart", name], dbDir, sendLog);
           const line = restart.stdout.split("\n").find((l) => l.startsWith("RESULT "));
           const got = line ? JSON.parse(line.slice("RESULT ".length)) : undefined;
           ok &&= Boolean(got) &&
@@ -717,7 +731,7 @@ async function parent() {
         console.log(`  FAIL ${name}: the send phase did not die on the failed write (exit ${send.status})\n${send.stdout}\n${send.stderr}`);
         continue;
       }
-      const restart = run(["restart", name], dbPath, sendLog);
+      const restart = run(["restart", name], dbDir, sendLog);
       const line = restart.stdout.split("\n").find((l) => l.startsWith("RESULT "));
       if (!line) {
         failures.push(name);

@@ -393,8 +393,8 @@ export async function syncWallet(
         return { added, skipped };
       }
       const wrote = await store.tx(async () => {
-        // The wallet first: the JSON backend has no rollback, so the cursor
-        // is checked before the first ledger write, not after it.
+        // The wallet first: the cursor is checked before the first ledger
+        // write, not after it.
         await store.lockKey(`imported-wallet:${wallet.id}`);
         if (!(await store.findImportedWallet(wallet.id)) || (await cursorMoved())) return false;
         // Every ledger writer of the org takes this lock before it reads the

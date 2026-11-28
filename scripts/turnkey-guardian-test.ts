@@ -43,7 +43,6 @@ import { privateKeyToAccount } from "viem/accounts";
 import { keccak256, toFunctionSelector, toHex } from "viem";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-turnkey-")), "db.json");
 process.env.TURNKEY_GUARDIANS = "1";
 process.env.TURNKEY_ORGANIZATION_ID = "org-parent-test";
 // A throwaway P-256 key made for this run: never a real one.

@@ -13,8 +13,6 @@ process.env.MG_ANCHOR_DOMAIN = "";
 process.env.MONERIUM_CLIENT_ID = "";
 process.env.MONERIUM_CLIENT_SECRET = "";
 
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
-
 const { initStore, store } = await import("../services/api/src/store.js");
 const { anchorPaymentMayHaveLeft, refreshPayout, sweepAnchorPayouts } = await import("../services/api/src/orchestrator.js");
 const { userTransfer } = await import("../services/api/src/transfers/user-transfer.js");

@@ -23,6 +23,9 @@
  * evaluated with the operator's values.
  */
 import { randomBytes } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 /**
  * The ports harnesses serve on. `npm run check` allocates a random free port
@@ -70,8 +73,7 @@ process.env.DOCUMENT_RATE_LIMIT_PER_MIN = "1000";
  * on the local chain). A harness that wants the gate sets "0" in its own child
  * env and still wins.
  *
- * Deliberately NOT handled: ALLOW_PLAINTEXT_STORE (only read under
- * NODE_ENV=production, which is pinned away here) and MONERIUM_REDIRECT_URI
+ * Deliberately NOT handled: MONERIUM_REDIRECT_URI
  * (config falls back to a derived localhost URL only when it is UNSET —
  * blanking it would break the OAuth loop rather than restore the default, and
  * monerium:oauth:test passes because it supplies its own).
@@ -85,8 +87,15 @@ process.env.KYC_AUTO_APPROVE = "1";
  * check:pg (store-pg-test.ts) hands its scratch database in as
  * ZOLD_TEST_DATABASE_URL.
  */
-process.env.STORE_BACKEND = "postgres";
 process.env.DATABASE_URL = process.env.ZOLD_TEST_DATABASE_URL || "pglite:memory";
+
+/**
+ * The API's data directory (the operator enrolment file): a fresh temporary
+ * one per run, shared with the children the run spawns, never data/ in the
+ * checkout.
+ */
+process.env.ZOLD_TEST_DATA_DIR ||= mkdtempSync(path.join(tmpdir(), "zold-test-data-"));
+process.env.TRANSF_DATA_DIR = process.env.ZOLD_TEST_DATA_DIR;
 
 /**
  * The data keys are the operator's (tier 3), so a harness never inherits them

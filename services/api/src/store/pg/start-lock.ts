@@ -17,7 +17,7 @@
  * which a second process can hold the lock next to this one (single-flight.ts
  * says what holds then).
  *
- * server.ts takes it on STORE_BACKEND=postgres, before it reads the store,
+ * server.ts takes it on Postgres (not PGlite), before it reads the store,
  * starts a sweep or listens.
  */
 import pg from "pg";

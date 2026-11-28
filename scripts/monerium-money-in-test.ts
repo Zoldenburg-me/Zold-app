@@ -55,8 +55,6 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import express from "express";
 import { tmpdir } from "node:os";
 import path from "node:path";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-money-in-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "84532";
 process.env.TRANSF_RPC_URL = "http://127.0.0.1:1"; // nothing here reads the chain
 process.env.LOCAL_HARNESS = "";
@@ -190,13 +188,9 @@ async function account(id: string, orgId: string, address: `0x${string}`, backin
     id, orgId, currency: "EUR", label: "EUR account", status: backingUserId ? "active" : "gated", provider: "monerium" as any,
     identifier: {}, address, ...(backingUserId ? { backingUserId, backedSince: "2026-01-01T00:00:00.000Z" } : {}), createdAt: now, updatedAt: now,
   } as any;
-  if (await store.addAccount(row)) return;
-  // A second company account at one Safe is refused now; a store from before
-  // that rule can still hold one. On db.json the fixture writes it as such a
-  // store would have; Postgres's key cannot hold it at all.
-  if (process.env.STORE_BACKEND !== "postgres") (await import("../services/api/src/store/db.js")).db.accounts.push(row);
+  // A second company account at one Safe is refused: the store's key cannot hold it.
+  await store.addAccount(row);
 }
-const twinsPossible = process.env.STORE_BACKEND !== "postgres";
 async function user(id: string, address: `0x${string}`) {
   await store.addUser({ id, name: id, country: "DE", kycStatus: "approved", createdAt: "2026-01-01T00:00:00.000Z", address, iban: "" } as any);
 }
@@ -287,10 +281,9 @@ await check("a company's own Safe is watched for crypto in; a person's Safe, a c
   const { watchedAddresses } = await import("../services/api/src/adapters/crypto-deposits.js");
   const watched = await watchedAddresses();
   const company = watched.filter((w) => w.source === "company-safe").map((w) => w.account!.id).sort();
-  // Postgres refuses the second twin, so the first is that address's only account there.
-  assert.deepEqual(company, twinsPossible ? ["acc_co"] : ["acc_co", "acc_twin_1"]);
+  // The store refuses the second twin, so the first is that address's only account.
+  assert.deepEqual(company, ["acc_co", "acc_twin_1"]);
   assert.equal(watched.find((w) => w.address.toLowerCase() === addr("d"))?.user?.id, "u_clash", "a user's Safe stays the user's");
-  if (twinsPossible) assert.ok(!watched.some((w) => w.address.toLowerCase() === addr("e")), "two accounts on one address name no holder");
 });
 
 await check("EURe and USDC landing on a company's own Safe are booked in the company's books, never a person's", async () => {
@@ -730,18 +723,8 @@ await check("a user's Safe that is also another org's account books nothing, and
   assert.ok(report.findings.some((f) => f.kind === "UNMIRRORED" && f.orderId === id));
 });
 
-await check("two accounts at one address book nothing, by the webhook or the poller", async () => {
-  if (!twinsPossible) {
-    assert.equal((await store.accountsAtAddress(addr("e"))).length, 1, "Postgres refused the second company account at one Safe");
-    return;
-  }
-  const id = issue(addr("e"));
-  assert.equal(await mirrorOrderById(id), "ignored");
-  await pollDepositsOnce();
-  assert.equal(await store.isOrderProcessed(id), false);
-  assert.equal(await recordOf(id), undefined, "keepIssueFacts refuses it too");
-  assert.equal(await lineOf("org_twin_1", id), undefined);
-  assert.equal(await lineOf("org_twin_2", id), undefined);
+await check("a second company account at one address is refused by the store", async () => {
+  assert.equal((await store.accountsAtAddress(addr("e"))).length, 1);
 });
 
 await check("an address no one holds is ignored and not reported", async () => {
@@ -1315,13 +1298,10 @@ await store.updateUser("u_oauth", {
 });
 const oauthUser = async () => (await store.findUser("u_oauth"))!;
 const expire = async () => store.updateUser("u_oauth", { monerium: { ...(await oauthUser()).monerium!, expiresAt: past() } });
-/** The refresh token as it is stored right now: db.json on disk, or the
- *  committed row on Postgres (STORE_BACKEND=postgres, check:pg). The read
+/** The refresh token as it is stored right now: the committed row. The read
  *  starts when this is called. */
 const refreshOnDisk = async () => {
-  const row = process.env.STORE_BACKEND === "postgres"
-    ? await store.findUser("u_oauth")
-    : JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8")).users.find((u: any) => u.id === "u_oauth");
+  const row = await store.findUser("u_oauth");
   return SECRETS.moneriumRefreshToken.open("u_oauth", row!.monerium!.refreshTokenEnc!);
 };
 

@@ -40,7 +40,6 @@ import { companyOrg, businessOrg, member } from "./_org-fixtures.js";
 
 const GUARDIAN = "0x6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a";
 const FOREIGN = "0x7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b";
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-org-recovery-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.CANDIDE_CHAIN_ID = "84532";
 process.env.LOCAL_HARNESS = "";

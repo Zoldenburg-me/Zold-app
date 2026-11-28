@@ -51,7 +51,6 @@ import { packetToBytes } from "viem/ens";
 const execFileAsync = promisify(execFile);
 const GATEWAY_KEY = keccak256(toHex("zold ens-test gateway key"));
 const RESOLVER = "0x00000000000000000000000000000000000e45e5";
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-ens-")), "db.json");
 process.env.ENS_PARENT_NAME = "zoldhq.com";
 process.env.ENS_RESOLVER_ADDRESS = RESOLVER;
 process.env.ENS_GATEWAY_KEY = GATEWAY_KEY;

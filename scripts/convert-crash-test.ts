@@ -1,12 +1,13 @@
 /**
  * A deposit conversion was submitted and the write recording it failed. A
- * failed write exits the process (store/db.ts), so the restart sees only what
- * reached db.json. Can that restart offer the same deposit for a second swap,
+ * failed write is rolled back and the process exits, so the restart sees only
+ * what committed. Can that restart offer the same deposit for a second swap,
  * which would spend other USDC in the Safe?
  *
- * Each scenario is two real processes: `convert` runs the real route through
- * prepare and a passkey-signed convert until the named store write fails, and
- * the process really exits; `restart` loads what is on disk and asks
+ * Each scenario is two real processes on one fresh PGlite directory, one after
+ * the other: `convert` runs the real route through prepare and a
+ * passkey-signed convert until the named deposit write fails, and the process
+ * really exits; `restart` opens that database and asks
  * depositConversionBlocker whether the deposit is convertible.
  *
  * The chain is hardhat. The Safe operation is stubbed (a hardhat node has no
@@ -18,18 +19,15 @@
  */
 // Must be first: pins chain, keys and a throwaway database.
 import "./_local-chain.js";
-// Tests the JSON backend zoldhq.com runs until its cut-over (docs/oracle-host.md "Testnet cut-over"): a failed persist and the restart that reads db.json.
-process.env.STORE_BACKEND = "json";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { hardhatNode } from "./_free-port.js";
+import { crashOnWrite } from "./_crash-on-write.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = fileURLToPath(import.meta.url);
@@ -42,7 +40,7 @@ const hasStep = (r: Row, step: string) => r.txs.some((x) => x.step === step);
 interface Scenario {
   /** What the stubbed Safe operation does once submitted. */
   submit: "lands" | "uncertain";
-  /** The deposit write that fails, seen with the change already in memory. */
+  /** The deposit write that fails, seen with its change made. */
   crashOn: (r: Row) => boolean;
   expect: { submits: number; blocked: boolean };
 }
@@ -91,7 +89,6 @@ async function child(which: string, name: string) {
   });
 
   const { initStore, store } = await import("../services/api/src/store.js");
-  const dbm = await import("../services/api/src/store/db.js");
   const { depositConversionBlocker } = await import("../services/api/src/adapters/crypto-deposits.js");
   await initStore();
 
@@ -157,14 +154,13 @@ async function child(which: string, name: string) {
   }
   const executionAssertion = await passkey.assert(prep.data.challenge);
 
-  // Arm: the real persist fails on the chosen write and really exits.
-  const realRename = fs.renameSync;
-  fs.renameSync = ((from: any, to: any) => {
-    const r = dbm.db.cryptoDeposits.find((x) => x.id === "d-crash") as unknown as Row;
-    if (scenario.crashOn(r)) throw Object.assign(new Error("disk refused"), { code: "EIO" });
-    return realRename(from, to);
-  }) as typeof fs.renameSync;
-  syncBuiltinESMExports();
+  // Arm: the chosen deposit write rolls back and the process really exits.
+  crashOnWrite(
+    store,
+    ["updateCryptoDeposit", "patchCryptoDeposit", "settleCryptoDeposit"],
+    async (t) => (await t.list("cryptoDeposits")).find((x) => x.id === "d-crash") as unknown as Row | undefined,
+    scenario.crashOn,
+  );
 
   const res = await post("/convert", { executionAssertion });
   console.log(`NOCRASH the armed write never happened; convert answered ${res.status} ${JSON.stringify(res.data)}`);
@@ -176,10 +172,10 @@ async function parent() {
   const dir = mkdtempSync(path.join(os.tmpdir(), "zold-convert-crash-"));
   const node = await hardhatNode(ROOT);
   const env: NodeJS.ProcessEnv = { ...process.env, TRANSF_RPC_URL: node.url, DEPLOY_EURUSD_RATE: "1137900" };
-  const run = (args: string[], dbPath: string, sendLog: string) =>
+  const run = (args: string[], dbDir: string, sendLog: string) =>
     spawnSync(process.execPath, ["--experimental-test-module-mocks", "--no-warnings", "--import", "tsx", SELF, ...args], {
       cwd: ROOT, encoding: "utf8", timeout: 120_000,
-      env: { ...env, TRANSF_DB_PATH: dbPath, SEND_LOG: sendLog },
+      env: { ...env, ZOLD_TEST_DATABASE_URL: `pglite:${dbDir}`, SEND_LOG: sendLog },
     });
   const failures: string[] = [];
   try {
@@ -187,16 +183,16 @@ async function parent() {
     assert.equal(deploy.status, 0, `deploy failed\n${deploy.stderr}`);
 
     for (const [name, scenario] of Object.entries(SCENARIOS)) {
-      const dbPath = path.join(dir, `${randomUUID()}.json`);
+      const dbDir = path.join(dir, randomUUID());
       const sendLog = path.join(dir, `${randomUUID()}.log`);
       appendFileSync(sendLog, "");
-      const convert = run(["convert", name], dbPath, sendLog);
+      const convert = run(["convert", name], dbDir, sendLog);
       if (convert.status !== 1 || !/FATAL store write failed \(EIO\)/.test(convert.stderr)) {
         failures.push(name);
         console.log(`  FAIL ${name}: the convert phase did not die on the failed write (exit ${convert.status})\n${convert.stdout}\n${convert.stderr}`);
         continue;
       }
-      const restart = run(["restart", name], dbPath, sendLog);
+      const restart = run(["restart", name], dbDir, sendLog);
       const line = restart.stdout.split("\n").find((l) => l.startsWith("RESULT "));
       if (!line) {
         failures.push(name);

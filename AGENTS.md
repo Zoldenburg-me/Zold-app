@@ -9,7 +9,7 @@ append.
 Read when the task touches it:
 - `docs/status.md` — **what has never run**. Read before claiming it works.
 - `docs/running-locally.md` — dev vs api, preflight, funding, KYC gate,
-  tests, Postgres, production branch, deploy changes, browser.
+  tests, Postgres, production branch, browser.
 - `docs/wallets.md` — every wallet and its key holder.
 - `docs/recovery-and-signers.md` — second owner, Zoldenburg guardian, recovery.
 - `docs/roadmap.md` — current milestone, agreed priority, parked ideas.
@@ -67,8 +67,8 @@ THREE RULES OVERRIDE CONVENIENCE:
   HTTP layer under `http/`, and **`transfers/build.ts` is the ONE path that
   builds a transfer** — the business router is handed it, never rebuilds it.
 - `store.ts` holds the methods (rows: `store/types.ts`), the only code that
-  touches the database: `store/db.ts` (JSON, default) or `store/pg/`
-  (`STORE_BACKEND=postgres`, `docs/postgres-store-design.md`).
+  touches the database: `store/pg/backend.ts` over `DATABASE_URL`, Postgres
+  or PGlite (`docs/postgres-store-design.md`).
 - `liquidity.ts` is the seam; one file per venue in `liquidity/`.
   `liquidity/best.ts` takes its venue resolver as an argument (no cycle).
 - `public/app/*.js` are **classic scripts sharing one scope**: every file but
@@ -163,7 +163,7 @@ Each of these was a bug once.
 - **No secret in source, commits, PRs, logs, errors or fixtures.**
 - **Stored credentials go through `stored-secrets.ts`** (v2, a purpose per
   kind, row-bound), never a plaintext fallback.
-- **No unencrypted copy of the database** (a `pg-export` db.json too). No
+- **No unencrypted copy of the database** (a plain `pg_dump` too). No
   real money or user data on a host without a processing agreement. Staging
   is never under the passkey domain.
 

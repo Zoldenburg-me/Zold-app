@@ -366,13 +366,13 @@ try {
   const real = spawnSync(process.execPath, [bin("tsx"), "-e", 'import("./services/api/src/config.ts").catch((e) => { console.error(e.message); process.exit(1); })'], {
     cwd: ROOT,
     encoding: "utf8",
-    env: { ...process.env, TRANSF_CHAIN_ID: "8453", LOCAL_HARNESS: "", TRANSF_DB_PATH: path.join(ROOT, "data/never-written.json") },
+    env: { ...process.env, TRANSF_CHAIN_ID: "8453", LOCAL_HARNESS: "" },
   });
   check("chain 8453 with FAUCET_KEY set fails at config load", real.status !== 0 && /testnet-only/.test(real.stderr), real.stderr.slice(-300));
   const realDrips = spawnSync(process.execPath, [bin("tsx"), "-e", 'import("./services/api/src/config.ts").catch((e) => { console.error(e.message); process.exit(1); })'], {
     cwd: ROOT,
     encoding: "utf8",
-    env: { ...process.env, TRANSF_CHAIN_ID: "8453", LOCAL_HARNESS: "", FAUCET_KEY: "", TESTNET_FAUCET_EUR: "0", FAUCET_DRIPS: "EURe:5", TRANSF_DB_PATH: path.join(ROOT, "data/never-written.json") },
+    env: { ...process.env, TRANSF_CHAIN_ID: "8453", LOCAL_HARNESS: "", FAUCET_KEY: "", TESTNET_FAUCET_EUR: "0", FAUCET_DRIPS: "EURe:5" },
   });
   check("chain 8453 with only FAUCET_DRIPS set fails at config load too", realDrips.status !== 0 && /testnet-only/.test(realDrips.stderr), realDrips.stderr.slice(-300));
 

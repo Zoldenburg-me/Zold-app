@@ -3,18 +3,17 @@
  * blind index and the re-encrypt job.
  *
  * Offline. Every key is generated here at run time, so no key-shaped literal
- * is in source; the job runs as a child process against a throwaway db.
+ * is in source; the job runs as a child process against a throwaway PGlite
+ * database in a temporary directory.
  *
  *   npm run crypto:test
  */
 // Must be first: pins the chain and the test posture before config loads.
 import "./_local-chain.js";
-// The re-encrypt job (reencrypt-fields.ts) works on db.json: the JSON backend zoldhq.com runs until its cut-over (docs/oracle-host.md "Testnet cut-over").
-process.env.STORE_BACKEND = "json";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -25,9 +24,6 @@ const K2 = rootB64();
 const V1_SECRET = `fake-v1-secret-for-tests-${randomUUID()}`;
 const BLIND = rootB64();
 
-const DB_PATH = path.join(os.tmpdir(), `zold-crypto-test-${process.pid}.json`);
-rmSync(DB_PATH, { force: true });
-process.env.TRANSF_DB_PATH = DB_PATH;
 process.env.DATA_ENCRYPTION_KEYS = `k1:${K1}`;
 process.env.BLIND_INDEX_KEY = BLIND;
 process.env.MONERIUM_TOKEN_ENCRYPTION_KEY = V1_SECRET;
@@ -46,6 +42,11 @@ const {
 const { dataKeyring, emailIndex } = await import("../services/api/src/config/data-keys.js");
 const { STORED_SECRETS, SECRETS } = await import("../services/api/src/stored-secrets.js");
 const { initStore, store } = await import("../services/api/src/store.js");
+const { PGlite } = await import("@electric-sql/pglite");
+const { pgliteDatabase } = await import("../services/api/src/store/pg/sql.js");
+const { migrate } = await import("../services/api/src/store/pg/migrate.js");
+const { createPgStore } = await import("../services/api/src/store/pg/backend.js");
+type Store = typeof store;
 
 let failed = 0;
 async function check(name: string, fn: () => void | Promise<void>) {
@@ -273,22 +274,41 @@ await check("every registered site names a distinct (table, field)", () => {
 
 console.log("\nRe-encrypt job");
 
-// Rows as the store held them before v2: two v1 values, one v2 under the old key.
-await initStore();
+// The job's database: a PGlite directory the job opens as DATABASE_URL. One
+// process per directory, so this process opens it only between job runs.
+let jobDir = "";
+const dirs: string[] = [];
+async function onJobDb<T>(fn: (s: Store) => Promise<T>): Promise<T> {
+  const d = pgliteDatabase((await PGlite.create(jobDir)) as never);
+  try {
+    await migrate(d);
+    return await fn(createPgStore(d));
+  } finally {
+    await d.close();
+  }
+}
 const now = new Date().toISOString();
 const shopRow = (id: string, shop: string) => ({
   id, orgId: "org_1", shop, payeeUserId: "u1", scope: "write_orders",
   installedByUserId: "u1", installedAt: now, updatedAt: now,
 });
-await store.addShopifyConnection({ ...shopRow("conn-1", "one.myshopify.com"), accessTokenEnc: encryptField("shopify", V1_SECRET, "shpat_one"), orderLinkSecretEnc: encryptField("shopify-link", V1_SECRET, "link_one") });
-await store.addShopifyConnection({ ...shopRow("conn-2", "two.myshopify.com"), accessTokenEnc: sealField("shopify", { table: "shopifyConnections", rowId: "conn-2", field: "accessToken" }, "shpat_two", ring1) });
-await store.addUser({ id: "user-1", monerium: {
-  connectedAt: now,
-  accessTokenEnc: encryptField("monerium", V1_SECRET, "mon_access"),
-  refreshTokenEnc: encryptField("monerium", V1_SECRET, "mon_refresh"),
-  apiKeys: { clientId: "client-id-1", clientSecretEnc: encryptField("monerium", V1_SECRET, "mon_secret"), baseUrl: "https://api.monerium.dev", verifiedAt: now },
-} } as any);
-await store.addOrganisation({ id: "org_1", name: "Test GmbH", createdAt: now, updatedAt: now, integrations: { getmyinvoices: { apiKeyEnc: encryptField("getmyinvoices", V1_SECRET, "gmi_one"), connectedAt: now, connectedByMemberId: "m1" } } } as any, false);
+/** A fresh database holding rows as the store held them before v2: six v1 values, one v2 under the old key. */
+async function seed() {
+  jobDir = mkdtempSync(path.join(os.tmpdir(), "zold-crypto-job-"));
+  dirs.push(jobDir);
+  await onJobDb(async (s) => {
+    await s.addShopifyConnection({ ...shopRow("conn-1", "one.myshopify.com"), accessTokenEnc: encryptField("shopify", V1_SECRET, "shpat_one"), orderLinkSecretEnc: encryptField("shopify-link", V1_SECRET, "link_one") });
+    await s.addShopifyConnection({ ...shopRow("conn-2", "two.myshopify.com"), accessTokenEnc: sealField("shopify", { table: "shopifyConnections", rowId: "conn-2", field: "accessToken" }, "shpat_two", ring1) });
+    await s.addUser({ id: "user-1", monerium: {
+      connectedAt: now,
+      accessTokenEnc: encryptField("monerium", V1_SECRET, "mon_access"),
+      refreshTokenEnc: encryptField("monerium", V1_SECRET, "mon_refresh"),
+      apiKeys: { clientId: "client-id-1", clientSecretEnc: encryptField("monerium", V1_SECRET, "mon_secret"), baseUrl: "https://api.monerium.dev", verifiedAt: now },
+    } } as any);
+    await s.addOrganisation({ id: "org_1", name: "Test GmbH", createdAt: now, updatedAt: now, integrations: { getmyinvoices: { apiKeyEnc: encryptField("getmyinvoices", V1_SECRET, "gmi_one"), connectedAt: now, connectedByMemberId: "m1" } } } as any, false);
+  });
+}
+await seed();
 
 const JOB = path.join(path.dirname(fileURLToPath(import.meta.url)), "reencrypt-fields.ts");
 const TSX = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "node_modules", "tsx", "dist", "cli.mjs");
@@ -296,21 +316,36 @@ const PLAINTEXTS = ["shpat_one", "link_one", "shpat_two", "gmi_one", "mon_access
 function job(args: string[], keys: string, extraEnv: NodeJS.ProcessEnv = {}) {
   const r = spawnSync(process.execPath, [TSX, JOB, ...args], {
     encoding: "utf8",
-    env: { ...process.env, DATA_ENCRYPTION_KEYS: keys, ...extraEnv },
+    env: { ...process.env, DATABASE_URL: `pglite:${jobDir}`, DATA_ENCRYPTION_KEYS: keys, ...extraEnv },
   });
   const out = `${r.stdout}${r.stderr}`;
   for (const p of PLAINTEXTS) assert.ok(!out.includes(p), `the job printed a plaintext value`);
   for (const k of [K1, K2, V1_SECRET]) assert.ok(!out.includes(k), "the job printed a key");
   return { status: r.status, out };
 }
-const onDisk = () => JSON.parse(readFileSync(DB_PATH, "utf8"));
-// The store as seeded, before any job ran: the failure cases below start from it.
-const SEED = readFileSync(DB_PATH, "utf8");
+/** The seven secret fields as the job's database holds them. */
+const secretsOnDisk = () => onJobDb(async (s) => {
+  const c = async (id: string) => (await s.list("shopifyConnections")).find((x) => x.id === id)!;
+  const m = (await s.findUser("user-1"))!.monerium!;
+  const org = (await s.list("organisations")).find((o) => o.id === "org_1")! as any;
+  return {
+    c1: (await c("conn-1")).accessTokenEnc, c1link: (await c("conn-1")).orderLinkSecretEnc!, c2: (await c("conn-2")).accessTokenEnc,
+    gmi: org.integrations.getmyinvoices.apiKeyEnc as string,
+    access: m.accessTokenEnc!, refresh: m.refreshTokenEnc!, secret: m.apiKeys!.clientSecretEnc, clientId: m.apiKeys!.clientId,
+  };
+});
+/** How many of the seven secret fields are under each key. */
+async function keysOnDisk() {
+  const { clientId: _, ...values } = await secretsOnDisk();
+  const n: Record<string, number> = {};
+  for (const v of Object.values(values)) n[fieldKeyId(v)] = (n[fieldKeyId(v)] ?? 0) + 1;
+  return n;
+}
+const KEYS21 = `k2:${K2},k1:${K1}`;
 
-await check("a dry run (the default) reports v1 rows and old keys, and writes nothing", () => {
-  const before = readFileSync(DB_PATH, "utf8");
-  const mtime = statSync(DB_PATH).mtimeMs;
-  const r = job([], `k2:${K2},k1:${K1}`);
+await check("a dry run (the default) reports v1 rows and old keys, and writes nothing", async () => {
+  const before = await secretsOnDisk();
+  const r = job([], KEYS21);
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /dry run/i);
   assert.match(r.out, /shopifyConnections\.accessToken\s+v1=1\s+k1=1\s+k2=0/);
@@ -319,125 +354,82 @@ await check("a dry run (the default) reports v1 rows and old keys, and writes no
   assert.match(r.out, /users\.monerium\.accessToken\s+v1=1/);
   assert.match(r.out, /users\.monerium\.apiKeys\.clientSecret\s+v1=1/);
   assert.match(r.out, /7 to move/);
-  assert.equal(readFileSync(DB_PATH, "utf8"), before);
-  assert.equal(statSync(DB_PATH).mtimeMs, mtime, "the dry run rewrote the file");
+  assert.deepEqual(await secretsOnDisk(), before);
 });
-await check("a dry run against a missing store refuses and creates nothing", () => {
-  const missing = path.join(os.tmpdir(), `zold-crypto-missing-${process.pid}`, "db.json");
-  const r = spawnSync(process.execPath, [TSX, JOB], { encoding: "utf8", env: { ...process.env, TRANSF_DB_PATH: missing } });
+await check("a dry run against an unreachable database refuses", () => {
+  const r = job([], KEYS21, { DATABASE_URL: "postgres://zold@127.0.0.1:1/none" });
   assert.notEqual(r.status, 0);
-  assert.match(`${r.stdout}${r.stderr}`, /no store at/);
-  assert.equal(existsSync(path.dirname(missing)), false);
+  assert.doesNotMatch(r.out, /to move/);
 });
 await check("--apply refuses without a key ring", () => {
   const r = job(["--apply"], "");
   assert.notEqual(r.status, 0);
   assert.match(r.out, /DATA_ENCRYPTION_KEYS/);
 });
-await check("--apply moves every row to the active key, bound to its row, and the values survive", () => {
-  const r = job(["--apply"], `k2:${K2},k1:${K1}`);
+await check("--apply moves every row to the active key, bound to its row, and the values survive", async () => {
+  const r = job(["--apply"], KEYS21);
   assert.equal(r.status, 0, r.out);
-  const db = onDisk();
-  const c1 = db.shopifyConnections.find((c: any) => c.id === "conn-1");
-  const c2 = db.shopifyConnections.find((c: any) => c.id === "conn-2");
-  const g = db.organisations.find((o: any) => o.id === "org_1").integrations.getmyinvoices;
-  for (const v of [c1.accessTokenEnc, c1.orderLinkSecretEnc, c2.accessTokenEnc, g.apiKeyEnc]) assert.equal(fieldKeyId(v), "k2");
+  const db = await secretsOnDisk();
+  for (const v of [db.c1, db.c1link, db.c2, db.gmi, db.access, db.refresh, db.secret]) assert.equal(fieldKeyId(v), "k2");
   const keys = { keyring: ring21, v1Secret: "" };
-  assert.equal(openField("shopify", { table: "shopifyConnections", rowId: "conn-1", field: "accessToken" }, c1.accessTokenEnc, keys), "shpat_one");
-  assert.equal(openField("shopify-link", { table: "shopifyConnections", rowId: "conn-1", field: "orderLinkSecret" }, c1.orderLinkSecretEnc, keys), "link_one");
-  assert.equal(openField("shopify", { table: "shopifyConnections", rowId: "conn-2", field: "accessToken" }, c2.accessTokenEnc, keys), "shpat_two");
-  assert.equal(openField("getmyinvoices", { table: "organisations", rowId: "org_1", field: "integrations.getmyinvoices.apiKey" }, g.apiKeyEnc, keys), "gmi_one");
-  const m = db.users.find((u: any) => u.id === "user-1").monerium;
+  assert.equal(openField("shopify", { table: "shopifyConnections", rowId: "conn-1", field: "accessToken" }, db.c1, keys), "shpat_one");
+  assert.equal(openField("shopify-link", { table: "shopifyConnections", rowId: "conn-1", field: "orderLinkSecret" }, db.c1link, keys), "link_one");
+  assert.equal(openField("shopify", { table: "shopifyConnections", rowId: "conn-2", field: "accessToken" }, db.c2, keys), "shpat_two");
+  assert.equal(openField("getmyinvoices", { table: "organisations", rowId: "org_1", field: "integrations.getmyinvoices.apiKey" }, db.gmi, keys), "gmi_one");
   const userRow = (field: string) => ({ table: "users", rowId: "user-1", field });
-  assert.equal(openField("monerium", userRow("monerium.accessToken"), m.accessTokenEnc, keys), "mon_access");
-  assert.equal(openField("monerium", userRow("monerium.refreshToken"), m.refreshTokenEnc, keys), "mon_refresh");
-  assert.equal(openField("monerium-api-secret", userRow("monerium.apiKeys.clientSecret"), m.apiKeys.clientSecretEnc, keys), "mon_secret");
-  assert.equal(m.apiKeys.clientId, "client-id-1", "the rest of the connection is kept");
+  assert.equal(openField("monerium", userRow("monerium.accessToken"), db.access, keys), "mon_access");
+  assert.equal(openField("monerium", userRow("monerium.refreshToken"), db.refresh, keys), "mon_refresh");
+  assert.equal(openField("monerium-api-secret", userRow("monerium.apiKeys.clientSecret"), db.secret, keys), "mon_secret");
+  assert.equal(db.clientId, "client-id-1", "the rest of the connection is kept");
 });
 await check("after the move the report says k1 can retire", () => {
-  const r = job([], `k2:${K2},k1:${K1}`);
+  const r = job([], KEYS21);
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /0 to move/);
   assert.match(r.out, /k1: no row uses it; it can be removed from DATA_ENCRYPTION_KEYS/);
   assert.match(r.out, /no v1 row in these sites/);
 });
 await check("a row already under the active key that does not decrypt fails the dry run", async () => {
-  const db = onDisk();
-  const c1 = db.shopifyConnections.find((c: any) => c.id === "conn-1");
-  await initStore();
-  const saved = (await store.list("shopifyConnections")).find((c) => c.id === "conn-2")!.accessTokenEnc;
-  await store.updateShopifyConnection("conn-2", { accessTokenEnc: c1.accessTokenEnc });
-  const r = job([], `k2:${K2},k1:${K1}`);
-  await store.updateShopifyConnection("conn-2", { accessTokenEnc: saved });
+  const { c1, c2 } = await secretsOnDisk();
+  await onJobDb((s) => s.updateShopifyConnection("conn-2", { accessTokenEnc: c1 }));
+  const r = job([], KEYS21);
+  await onJobDb((s) => s.updateShopifyConnection("conn-2", { accessTokenEnc: c2 }));
   assert.notEqual(r.status, 0);
   assert.match(r.out, /shopifyConnections\.accessToken conn-2: does not decrypt/);
 });
 await check("a row that does not decrypt is reported and left as it was, and the job fails", async () => {
-  const db = onDisk();
-  const c1 = db.shopifyConnections.find((c: any) => c.id === "conn-1");
   // Copy conn-1's token into conn-2: the row binding must refuse it.
-  await initStore();
-  await store.updateShopifyConnection("conn-2", { accessTokenEnc: c1.accessTokenEnc });
+  const { c1 } = await secretsOnDisk();
+  await onJobDb((s) => s.updateShopifyConnection("conn-2", { accessTokenEnc: c1 }));
   const r = job(["--apply"], `k3:${rootB64()},k2:${K2}`);
   assert.notEqual(r.status, 0);
   assert.match(r.out, /shopifyConnections\.accessToken conn-2: does not decrypt/);
-  assert.equal(onDisk().shopifyConnections.find((c: any) => c.id === "conn-2").accessTokenEnc, c1.accessTokenEnc);
+  assert.equal((await secretsOnDisk()).c2, c1);
 });
 
 console.log("re-encrypt job under injected faults (scripts/fixtures/store-faults.mjs)");
 const FAULTS = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "store-faults.mjs");
-const KEYS21 = `k2:${K2},k1:${K1}`;
-/** The seeded store plus a user named canary-A, which a fault's "other writer" renames to canary-B. */
-function reseed() {
-  const db = JSON.parse(SEED);
-  db.users.push({ id: "user-canary", name: "canary-A", country: "DE", kycStatus: "pending", createdAt: now });
-  writeFileSync(DB_PATH, JSON.stringify(db));
-  // The fixture's pinned mtime, before the job starts: a later change then
-  // keeps size AND mtime, so only a content check can see it.
-  utimesSync(DB_PATH, 1_700_000_000, 1_700_000_000);
-  rmSync(`${DB_PATH}.tmp`, { force: true });
-  return readFileSync(DB_PATH, "utf8");
-}
 const faultJob = (args: string[], fault: string) =>
   job(args, KEYS21, { ZOLD_STORE_FAULT: fault, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${pathToFileURL(FAULTS).href}`.trim() });
-/** How many of the seven secret fields are under each key, read from the file. */
-function keysOnDisk() {
-  const db = onDisk();
-  const c = (id: string) => db.shopifyConnections.find((x: any) => x.id === id);
-  const m = db.users.find((u: any) => u.id === "user-1").monerium;
-  const values = [c("conn-1").accessTokenEnc, c("conn-1").orderLinkSecretEnc, c("conn-2").accessTokenEnc,
-    db.organisations.find((o: any) => o.id === "org_1").integrations.getmyinvoices.apiKeyEnc,
-    m.accessTokenEnc, m.refreshTokenEnc, m.apiKeys.clientSecretEnc];
-  const n: Record<string, number> = {};
-  for (const v of values) n[fieldKeyId(v)] = (n[fieldKeyId(v)] ?? 0) + 1;
-  return n;
-}
-const canary = () => onDisk().users.find((u: any) => u.id === "user-canary").name;
 
-await check("a write by another process right after the job read the store: refused, nothing written, that write kept", () => {
-  reseed();
-  const r = faultJob(["--apply"], "mutate-after-read");
+await check("another writer changes a row between the job's read and its write: refused, nothing written, that change kept", async () => {
+  await seed();
+  const r = faultJob(["--apply"], "mutate-before-write");
   assert.notEqual(r.status, 0, r.out);
   assert.match(r.out, /the store changed while the job ran.*nothing written/);
-  assert.equal(canary(), "canary-B", "the other writer's change was overwritten");
-  assert.deepEqual(keysOnDisk(), { v1: 6, k1: 1 });
+  assert.doesNotMatch(r.out, /moved \d+/);
+  const db = await secretsOnDisk();
+  assert.equal(db.c2, "changed-by-another-writer", "the other writer's change was overwritten");
+  const { c2: _, clientId: __, ...rest } = db;
+  for (const v of Object.values(rest)) assert.equal(fieldKeyId(v), "v1", "a row moved although the job refused");
 });
-await check("a change with the same size and mtime while the job decrypts: refused, nothing written, that change kept", () => {
-  reseed();
-  const r = faultJob(["--apply"], "mutate-on-decrypt");
-  assert.notEqual(r.status, 0, r.out);
-  assert.match(r.out, /the store changed while the job ran.*nothing written/);
-  assert.doesNotMatch(r.out, /moved \d+ row/);
-  assert.equal(canary(), "canary-B", "the other writer's change was overwritten");
-  assert.deepEqual(keysOnDisk(), { v1: 6, k1: 1 });
-});
-await check("a row that fails to re-encrypt part-way: the rows before it are written, the report says so, and a rerun finishes", () => {
-  reseed();
+await check("a row that fails to re-encrypt part-way: the rows before it are written, the report says so, and a rerun finishes", async () => {
+  await seed();
   const r = faultJob(["--apply"], "seal-fails-at:3");
   assert.notEqual(r.status, 0, r.out);
   assert.match(r.out, /moved 2 of 7 row\(s\), then stopped/);
   assert.doesNotMatch(r.out, /^moved \d+ row\(s\)$/m, "a partial run reported a complete one");
-  assert.deepEqual(keysOnDisk(), { k2: 2, k1: 1, v1: 4 }, "exactly the reported rows moved");
+  assert.deepEqual(await keysOnDisk(), { k2: 2, k1: 1, v1: 4 }, "exactly the reported rows moved");
   const dry = job([], KEYS21);
   assert.match(dry.out, /5 to move/);
   assert.match(dry.out, /v1: 4 row\(s\) still need/);
@@ -445,40 +437,20 @@ await check("a row that fails to re-encrypt part-way: the rows before it are wri
   const again = job(["--apply"], KEYS21);
   assert.equal(again.status, 0, again.out);
   assert.match(again.out, /moved 5 row\(s\)/);
-  assert.deepEqual(keysOnDisk(), { k2: 7 });
-  assert.equal(canary(), "canary-A");
+  assert.deepEqual(await keysOnDisk(), { k2: 7 });
 });
-await check("the store write fails (full disk): the file is as it was, no copy is left, and the job never says it moved anything", () => {
-  const before = reseed();
-  const r = faultJob(["--apply"], "rename-enospc");
+await check("the job is killed inside its transaction, before the commit: no row is written, and a rerun moves every row", async () => {
+  await seed();
+  const r = faultJob(["--apply"], "kill-before-commit");
   assert.notEqual(r.status, 0, r.out);
-  assert.doesNotMatch(r.out, /moved \d+ row/);
-  assert.match(r.out, /ENOSPC/);
-  assert.match(r.out, /dry run/i, "the failure does not say how to see what moved");
-  assert.equal(readFileSync(DB_PATH, "utf8"), before);
-  assert.equal(existsSync(`${DB_PATH}.tmp`), false, "a second copy of the store was left behind");
-  assert.equal(job(["--apply"], KEYS21).status, 0, "the rerun failed");
-  assert.deepEqual(keysOnDisk(), { k2: 7 });
-});
-await check("the job dies half-way through the write: the store is the old one whole, and a rerun moves every row", () => {
-  const before = reseed();
-  const r = faultJob(["--apply"], "kill-in-write");
-  assert.notEqual(r.status, 0, r.out);
-  assert.doesNotMatch(r.out, /moved \d+ row/);
-  assert.equal(readFileSync(DB_PATH, "utf8"), before);
-  // A crash leaves the half-written .tmp; it is owner-only and the next write replaces it.
-  if (existsSync(`${DB_PATH}.tmp`)) assert.equal(statSync(`${DB_PATH}.tmp`).mode & 0o777, 0o600);
+  assert.doesNotMatch(r.out, /moved \d+/);
+  assert.deepEqual(await keysOnDisk(), { v1: 6, k1: 1 });
   const again = job(["--apply"], KEYS21);
   assert.equal(again.status, 0, again.out);
-  assert.deepEqual(keysOnDisk(), { k2: 7 });
-  assert.equal(existsSync(`${DB_PATH}.tmp`), false);
+  assert.deepEqual(await keysOnDisk(), { k2: 7 });
 });
-// shortcut: no lock is shared with the API, so a write that lands between the
-// job's last check and its rename is still lost; needs the single-writer
-// decision (#107 owner Q1). The job's own comment says to stop the API.
-console.log("  TODO a write between the job's last check and its rename is not detected (no store lock; owner Q1)");
 
-rmSync(DB_PATH, { force: true });
+for (const d of dirs) rmSync(d, { recursive: true, force: true });
 if (failed) {
   console.error(`\n${failed} check(s) failed`);
   process.exit(1);

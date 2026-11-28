@@ -3,7 +3,7 @@
  * on the API's own `store` over Postgres 17, each racer on its own pooled
  * connection. Run by `npm run check:pg` (scripts/store-pg-test.ts), which
  * creates and migrates a throwaway database and starts this with
- * STORE_BACKEND=postgres and DATABASE_URL; it refuses to run on db.json.
+ * ZOLD_TEST_DATABASE_URL; it refuses to run on PGlite.
  *
  * Store level, with the app's own functions where they need no chain: the
  * cap sum is orchestrator.ts's, the Monerium order path is the webhook's
@@ -18,8 +18,8 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-if (process.env.STORE_BACKEND !== "postgres" || !process.env.DATABASE_URL) {
-  console.error("pg-concurrency-test runs on Postgres: npm run check:pg starts it with STORE_BACKEND=postgres and DATABASE_URL");
+if (!process.env.ZOLD_TEST_DATABASE_URL) {
+  console.error("pg-concurrency-test runs on Postgres: npm run check:pg starts it with ZOLD_TEST_DATABASE_URL");
   process.exit(2);
 }
 process.env.TRANSF_CHAIN_ID = "84532";

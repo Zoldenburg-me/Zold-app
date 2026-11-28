@@ -15,7 +15,7 @@
  * the open enrolment. An existing operator with the same email gets the new
  * passkey added; it is the way back in when every passkey is lost.
  *
- * Run it with the deployment's environment (TRANSF_DB_PATH, ADMIN_ORIGIN), so
+ * Run it with the deployment's environment (TRANSF_DATA_DIR, DATABASE_URL, ADMIN_ORIGIN), so
  * the file lands in the store the API reads. It lives under services/api/src
  * because the production branch keeps nothing else.
  */

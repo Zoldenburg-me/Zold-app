@@ -29,7 +29,6 @@ import type { CryptoDeposit, Transfer } from "../services/api/src/store.js";
 // file BEFORE importing anything that pulls it in, or the suite mutates the
 // developer's own db.json.
 const scratch = mkdtempSync(path.join(tmpdir(), "zold-tx-audit-"));
-process.env.TRANSF_DB_PATH = path.join(scratch, "db.json");
 
 // A rate feed that accepts the connection and then says nothing, so the
 // timeout is the thing under test rather than a connection refusal. Frozen

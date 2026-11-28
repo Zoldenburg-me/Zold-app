@@ -32,7 +32,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 process.env.LOCAL_HARNESS = "0";
 process.env.CANDIDE_CHAIN_ID = "84532";
 process.env.KYC_AUTO_APPROVE = "0";
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "safe-import-")), "db.json");
 
 const {
   FALLBACK_HANDLER_SLOT,

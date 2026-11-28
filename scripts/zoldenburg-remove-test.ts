@@ -21,7 +21,6 @@ const GUARDIAN = "0x00000000000000000000000000000000C0FFEE02";
 const MODULE = "0x949d01d424bE050D09C16025dd007CB59b3A8c66"; // Candide's 3-minute test module
 process.env.CANDIDE_RECOVERY_GUARDIAN_ADDRESS = GUARDIAN;
 process.env.CANDIDE_RECOVERY_MODULE_ADDRESS = MODULE;
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 
 const express = (await import("express")).default;
 const { initStore, store } = await import("../services/api/src/store.js");

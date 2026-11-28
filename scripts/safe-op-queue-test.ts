@@ -37,8 +37,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
 import { makeSoftwarePasskey } from "./_software-passkey.js";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-safe-op-queue-")), "db.json");
 // The app on the local chain, Safes on Base Sepolia, and the hardhat harness
 // off: the org path must never take the harness's fake receipts.
 process.env.TRANSF_CHAIN_ID = "31337";

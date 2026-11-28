@@ -63,8 +63,6 @@ process.env.CHECKOUT_WEBHOOK_URL = receiverUrl;
 process.env.CHECKOUT_WEBHOOK_SECRET = HOOK_SECRET;
 process.env.CHECKOUT_WEBHOOK_RETRY_BASE_MS = "20";
 process.env.CHECKOUT_WEBHOOK_MAX_ATTEMPTS = "3";
-
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 const express = (await import("express")).default;
 const { initStore, store } = await import("../services/api/src/store.js");
 const { apiRateLimit } = await import("../services/api/src/http/policy.js");
@@ -95,7 +93,7 @@ app.use("/api", createCheckoutServiceRouter());
 const server = app.listen(0, "127.0.0.1");
 await new Promise((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
-const kit = await operatorKit({ base: base.replace(/\/api$/, ""), origin: OPERATOR_CONFIG.adminOrigin, rpId: OPERATOR_CONFIG.rpId, dataDir: path.dirname(process.env.TRANSF_DB_PATH!) });
+const kit = await operatorKit({ base: base.replace(/\/api$/, ""), origin: OPERATOR_CONFIG.adminOrigin, rpId: OPERATOR_CONFIG.rpId, dataDir: process.env.TRANSF_DATA_DIR! });
 
 async function get(id: string, bearer?: string) {
   const res = await fetch(`${base}/service/checkout/transfers/${encodeURIComponent(id)}`, {
@@ -164,10 +162,9 @@ await check("rotation returns a fresh token once", () => {
   assert.ok(first.body.id);
 });
 await check("the store holds the hash, never the token", async () => {
-  // On Postgres (npm run check:pg) the rows, not the JSON file.
-  const raw = process.env.STORE_BACKEND === "postgres" ? JSON.stringify(await store.list("serviceCredentials")) : readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
+  const raw = JSON.stringify(await store.list("serviceCredentials"));
   assert.ok(!raw.includes(token1), "token found in the store");
-  assert.ok(process.env.STORE_BACKEND === "postgres" ? raw.length > 2 : raw.includes("serviceCredentials"));
+  assert.ok(raw.length > 2);
 });
 await check("no bearer and a wrong bearer answer 401", async () => {
   assert.equal((await get("t-ok")).status, 401);

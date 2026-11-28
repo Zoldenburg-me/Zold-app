@@ -1,8 +1,7 @@
 /**
  * The parts of store methods that decide something, as pure functions over
- * rows, so the JSON backend (store.ts) and the Postgres backend
- * (store/pg/backend.ts) run the same code. Each mutates the row it is given,
- * as the method body did; the backend reads and writes the row around it.
+ * rows, kept apart from the SQL of store/pg/backend.ts. Each mutates the row
+ * it is given; the backend reads and writes the row around it.
  */
 import { nextProfileHistory } from "../domain/monerium-identity.js";
 import { settlementRef } from "../domain/invoices.js";
@@ -483,79 +482,6 @@ export function announceOutbox(listeners: (() => void)[]): void {
 export function newOutboxRow(d: OutboxDraft, now = new Date()): OutboxRow {
   const at = now.toISOString();
   return { id: `msg_${randomUUID()}`, kind: d.kind, payload: d.payload, ...(d.key !== undefined ? { key: d.key } : {}), createdAt: at, attempts: 0, nextAttemptAt: at };
-}
-
-const outboxDue = (r: OutboxRow, at: string) => !r.deliveredAt && !r.deadAt && r.nextAttemptAt <= at && (!r.claimedUntil || r.claimedUntil <= at);
-
-/** The JSON backend's claim: the due rows of `kinds`, oldest due first, up
- *  to `limit`, each claimed until `now + leaseMs` with its attempt counted. */
-export function claimOutboxOn(rows: OutboxRow[], limit: number, leaseMs: number, now: Date, kinds: readonly string[]): OutboxRow[] {
-  const at = now.toISOString();
-  const due = rows.filter((r) => kinds.includes(r.kind) && outboxDue(r, at)).sort((a, b) => (a.nextAttemptAt < b.nextAttemptAt ? -1 : a.nextAttemptAt > b.nextAttemptAt ? 1 : 0));
-  const until = new Date(now.getTime() + leaseMs).toISOString();
-  return due.slice(0, limit).map((r) => {
-    r.attempts += 1;
-    r.claimedUntil = until;
-    return r;
-  });
-}
-
-/** End claimed attempt `attempt` on the row; false when the row is not
- *  claimed, is done, or was claimed again since (its lease ran out). */
-export function settleOutboxOn(r: OutboxRow, attempt: number, outcome: OutboxOutcome, now: Date): boolean {
-  if (!r.claimedUntil || r.deliveredAt || r.deadAt || r.attempts !== attempt) return false;
-  delete r.claimedUntil;
-  if (outcome.ok) {
-    r.deliveredAt = now.toISOString();
-  } else if ("dead" in outcome) {
-    r.deadAt = now.toISOString();
-    r.lastError = outcome.error;
-  } else {
-    r.nextAttemptAt = new Date(now.getTime() + outcome.retryInMs).toISOString();
-    r.lastError = outcome.error;
-  }
-  return true;
-}
-
-/** A transfer moved no money and never will: settled, or CREATED and never
- *  signed. A signed one stays CREATED while its debit is relayed
- *  (transfers/activity.ts), so it is open. */
-const transferClosed = (t: Transfer) =>
-  ["PAID", "FAILED", "REFUNDED"].includes(t.state) || (t.state === "CREATED" && !t.auth?.authorizedAt && !t.moneriumRedeem?.signedAt);
-const RECOVERY_CLOSED = new Set(["FINALIZED", "CANCELED", "EXPIRED"]);
-
-export type DeleteUserRefusal =
-  | { ok: false; code: "NOT_FOUND" }
-  | { ok: false; code: "IN_FLIGHT"; transferIds: string[]; cryptoSendIds: string[]; recoveryIds: string[] }
-  | { ok: false; code: "LAST_OWNER"; orgIds: string[] };
-
-/** The rows deleteUserRefusal weighs, all of one user except `members`,
- *  which are every member of the orgs the user is in. */
-export interface DeleteUserRows {
-  transfers: Transfer[];
-  cryptoSends: { id: string; state: string }[];
-  recoveries: { id: string; status: string }[];
-  members: Member[];
-}
-
-/**
- * Why a user may not be deleted yet, or null. Refused while anything that
- * reads the user row is in flight: a signed or moving transfer, a submitted
- * crypto send, an open recovery request. And while they are the last active
- * owner of an org with other active members (an org never loses its last
- * owner). An org they are alone in is theirs and goes ownerless with them.
- */
-export function deleteUserRefusal(rows: DeleteUserRows, userId: string): DeleteUserRefusal | null {
-  const transferIds = rows.transfers.filter((t) => !transferClosed(t)).map((t) => t.id);
-  const cryptoSendIds = rows.cryptoSends.filter((c) => c.state === "SUBMITTED").map((c) => c.id);
-  const recoveryIds = rows.recoveries.filter((r) => !RECOVERY_CLOSED.has(r.status)).map((r) => r.id);
-  if (transferIds.length || cryptoSendIds.length || recoveryIds.length) return { ok: false, code: "IN_FLIGHT", transferIds, cryptoSendIds, recoveryIds };
-  const live = rows.members.filter((m) => m.status === "active");
-  const orphaned = [...new Set(live.filter((m) => m.userId === userId && m.role === "owner").map((m) => m.orgId))].filter((orgId) => {
-    const rest = live.filter((m) => m.orgId === orgId && m.userId !== userId);
-    return rest.length > 0 && !rest.some((m) => m.role === "owner");
-  });
-  return orphaned.length ? { ok: false, code: "LAST_OWNER", orgIds: orphaned } : null;
 }
 
 /** What a deleted user's member row keeps: the org's record of a seat, with

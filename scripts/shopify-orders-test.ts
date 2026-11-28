@@ -27,7 +27,6 @@ import { rmSync } from "node:fs";
 import express from "express";
 
 process.env.TRANSF_CHAIN_ID = "31337";
-process.env.TRANSF_DB_PATH = path.join(os.tmpdir(), `zold-shopify-orders-test-${process.pid}.json`);
 process.env.TRANSF_RATES_FIXED = JSON.stringify({ USD: 1.1379, INR: 109.87, KES: 147.53 });
 process.env.SHOPIFY_API_KEY = "zold-app-key";
 process.env.SHOPIFY_API_SECRET = "shpss_test_secret";
@@ -760,7 +759,6 @@ await check("two orgs' callbacks for one unconnected store, interleaved around t
 
 server.close();
 stub.close();
-rmSync(process.env.TRANSF_DB_PATH, { force: true });
 if (failures.length) {
   console.error(`\n${failures.length} FAILED:\n  ${failures.join("\n  ")}`);
   process.exit(1);

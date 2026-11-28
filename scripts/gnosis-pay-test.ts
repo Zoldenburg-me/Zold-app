@@ -274,7 +274,6 @@ await check("an internal failure answers 500 with a reference, never the raw err
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const path = await import("node:path");
-  process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-gnosis-pay-")), "db.json");
   const express = (await import("express")).default;
   const { initStore, store } = await import("../services/api/src/store.js");
   const { createGnosisPayRouter } = await import("../services/api/src/routes/gnosis-pay.js");

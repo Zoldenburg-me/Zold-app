@@ -20,7 +20,6 @@ import { rmSync } from "node:fs";
 import express from "express";
 
 process.env.TRANSF_CHAIN_ID = "31337";
-process.env.TRANSF_DB_PATH = path.join(os.tmpdir(), `zold-shopify-test-${process.pid}.json`);
 process.env.TRANSF_RATES_FIXED = JSON.stringify({ USD: 1.1379, INR: 109.87, KES: 147.53 });
 process.env.SHOPIFY_API_KEY = "zold-app-key";
 process.env.SHOPIFY_API_SECRET = "shpss_test_secret";
@@ -67,8 +66,6 @@ const stub: Server = createServer((req, res) => {
 });
 await new Promise<void>((r) => stub.listen(0, "127.0.0.1", () => r()));
 process.env.SHOPIFY_SHOP_BASE_URL = `http://127.0.0.1:${(stub.address() as any).port}`;
-
-rmSync(process.env.TRANSF_DB_PATH, { force: true });
 const { initStore, store } = await import("../services/api/src/store.js");
 const { createShopifyRouter, resolveShopifyRequest } = await import("../services/api/src/routes/shopify.js");
 const { attributeDepositToRequest, onPaymentRequestPaid, sweepPaymentRequests } = await import("../services/api/src/routes/payment-requests.js");
@@ -428,7 +425,6 @@ await check("disconnecting tells the store the method is gone and removes the co
 
 server.close();
 stub.close();
-rmSync(process.env.TRANSF_DB_PATH, { force: true });
 if (failures.length) {
   console.error(`\n${failures.length} FAILED:\n  ${failures.join("\n  ")}`);
   process.exit(1);

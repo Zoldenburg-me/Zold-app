@@ -1,7 +1,7 @@
 /**
  * The outbox worker (services/api/src/outbox.ts, docs/postgres-store-design.md
- * §5), on the API's store: db.json under `npm run check`, Postgres 17 under
- * `npm run check:pg` (STORE_BACKEND=postgres).
+ * §5), on the API's store: PGlite under `npm run check`, Postgres 17 under
+ * `npm run check:pg`.
  *
  * Covered: a row written with its state change is delivered once, after the
  * commit, never for a dropped transaction; a failure is retried after its
@@ -18,12 +18,6 @@
 import "./_local-chain.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-
-const onPostgres = process.env.STORE_BACKEND === "postgres";
-if (!onPostgres) process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-outbox-")), "db.json");
 
 const { initStore, store } = await import("../services/api/src/store.js");
 const { backoffMs, drainOutbox, outboxMetrics, registerOutboxKind } = await import("../services/api/src/outbox.js");
@@ -56,15 +50,13 @@ await check("a state change's row is delivered once, after the commit; a dropped
     await wait(30);
     assert.deepEqual(seen, [], "nothing goes out while the transaction is open");
   });
-  if (onPostgres) {
-    await assert.rejects(
-      store.tx(async (t) => {
-        await t.updateTransfer("t_obw_b", { state: "DEBITED" });
-        throw new Error("drop it");
-      }),
-      /drop it/,
-    );
-  }
+  await assert.rejects(
+    store.tx(async (t) => {
+      await t.updateTransfer("t_obw_b", { state: "DEBITED" });
+      throw new Error("drop it");
+    }),
+    /drop it/,
+  );
   await drainOutbox();
   assert.deepEqual(seen, ["t_obw_a"]);
   const [row] = await rowsOf("test.state");
@@ -181,16 +173,11 @@ await check("a row written before a restart is delivered after it, by the handle
   const kind = `test.later.${randomUUID().slice(0, 8)}`;
   const row = (await store.enqueueOutbox({ kind, payload: { n: 1 }, key: `later:${kind}` }))!;
   assert.equal(await store.enqueueOutbox({ kind, payload: { n: 2 }, key: `later:${kind}` }), null, "one row per key");
-  if (!onPostgres) {
-    const disk = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8"));
-    assert.ok(disk.outbox.some((r: any) => r.id === row.id), "on disk when the write resolves");
-  }
   // No handler yet (the feature off in this process): the row is not claimed.
   await drainOutbox();
   const waiting = (await store.findOutboxRow(row.id))!;
   assert.ok(!waiting.deliveredAt && !waiting.deadAt && waiting.attempts === 0, JSON.stringify(waiting));
-  // The restart: the store is loaded again (db.json read back from disk),
-  // and the handler registered.
+  // The restart: the store is opened again, and the handler registered.
   await initStore();
   const got: unknown[] = [];
   registerOutboxKind(kind, { deliver: async (r) => void got.push(r.payload), maxAttempts: 3, retryBaseMs: 10 });
@@ -219,16 +206,9 @@ await check("PAID hooks: once per request, from the outbox; a hook that throws i
   assert.ok(rows[0]!.deliveredAt, "delivered: the hook's failure is the sweep's to retry");
 });
 
-if (!onPostgres && existsSync(process.env.TRANSF_DB_PATH!)) {
-  await check("db.json keeps the outbox", async () => {
-    const disk = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8"));
-    assert.ok(Array.isArray(disk.outbox) && disk.outbox.length > 0);
-  });
-}
-
 await store.close();
 if (failed) {
   console.error(`\nOUTBOX TEST FAILED — ${failed}`);
   process.exit(1);
 }
-console.log(`\nOUTBOX TEST PASSED${onPostgres ? " (Postgres)" : ""}`);
+console.log("\nOUTBOX TEST PASSED");

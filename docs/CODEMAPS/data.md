@@ -1,13 +1,12 @@
 # Data
 
-Two backends behind `store.ts`, one collection per table:
-- JSON (default; zoldhq.com, local): one file (`TRANSF_DB_PATH`, default
-  data/db.json), read/written whole by store/db.ts, which runs idempotent
-  migrations at load (e.g. migrateUsersToOrganisations).
-- Postgres (`STORE_BACKEND=postgres`; app.zoldhq.com): store/pg/, numbered
-  SQL migrations in services/api/migrations/ applied by the deploy
-  (`npm run db:migrate`), never by the API (docs/postgres-store-design.md).
-`npm run dev` wipes data/db.dev.json on start.
+One backend behind `store.ts`, one collection per table: store/pg/ over
+`DATABASE_URL`, Postgres 17 (app.zoldhq.com) or PGlite (`pglite:memory`,
+`pglite:<dir>`; local and the suites). Numbered SQL migrations in
+services/api/migrations/ are applied by the deploy (`npm run db:migrate`),
+never by the API on Postgres; PGlite is migrated on open
+(docs/postgres-store-design.md). Collection shapes: store/collections.ts
+(`Db`), rows: store/types.ts. `npm run dev` starts on `pglite:memory`, empty.
 
 ## Collections
 Personal side

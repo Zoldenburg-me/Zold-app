@@ -1,7 +1,7 @@
 /**
  * Text Postgres's `json` type refuses: a NUL (22P05) or a lone UTF-16
- * surrogate (22P02). The JSON backend stores either, so without this a row
- * written today becomes one the Postgres store cannot write or import.
+ * surrogate (22P02). Refused where the text comes in, so a write never fails
+ * on it.
  */
 const UNSTORABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 

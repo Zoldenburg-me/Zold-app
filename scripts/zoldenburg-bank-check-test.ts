@@ -21,8 +21,6 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(os.tmpdir(), "zold-rbank-")), "db.json");
 process.env.RECOVERY_IBAN_HMAC_KEY = "k".repeat(40);
 // A real key, so the execute test can sign; it lives only in this process.
 const guardianWallet = privateKeyToAccount(generatePrivateKey());
@@ -379,7 +377,7 @@ await new Promise<void>((r) => server.once("listening", () => r()));
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const base = `${origin}/api`;
 // The operator signs in with a passkey and approves each change (scripts/_operator.ts).
-const kit = await operatorKit({ base: origin, origin: OPERATOR_CONFIG.adminOrigin, rpId: OPERATOR_CONFIG.rpId, dataDir: path.dirname(process.env.TRANSF_DB_PATH!) });
+const kit = await operatorKit({ base: origin, origin: OPERATOR_CONFIG.adminOrigin, rpId: OPERATOR_CONFIG.rpId, dataDir: process.env.TRANSF_DATA_DIR! });
 const opCall = async (p: string, body?: unknown) => {
   const r = await kit.call(body === undefined ? "GET" : "POST", `/api${p}`, body);
   return { status: r.status, data: r.body, text: JSON.stringify(r.body) };

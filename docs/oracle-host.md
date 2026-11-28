@@ -1,24 +1,25 @@
 # The Oracle host: runbook
 
 The how of `docs/postgres-store-design.md` §7, §7.1 and §7.2: one OCI Ampere
-(aarch64, Ubuntu) instance running both deployments' APIs, one Postgres 17
-cluster per deployment on unix sockets, and the hub in its own database in
-mainnet's cluster. The scripts are in `scripts/oracle-host/`.
+(aarch64, Ubuntu) instance running the API, one Postgres 17 cluster per
+deployment on unix sockets, and the hub in its own database in mainnet's
+cluster. The scripts are in `scripts/oracle-host/`.
 
-**app.zoldhq.com runs here; zoldhq.com does not yet** (its plan: "Testnet cut-over" below). `provision.sh
-mainnet` ran on the owner's instance (Ampere A1, Ubuntu 24.04, Frankfurt):
+**app.zoldhq.com runs here, on the `mainnet` deployment; it is the only
+deployment.** The scripts also take `testnet` as `<dep>`; no testnet cluster
+or API runs. `provision.sh mainnet` ran on the owner's instance (Ampere A1, Ubuntu 24.04, Frankfurt):
 the cluster `17/mainnet` on a loop-mounted image, `stanza-create` and `check`
 against `repo1` (OCI Frankfurt) and `repo2` (Cloudflare R2), the database
 step and `check.sql`, the units and timers, a full backup to each
 repository, WAL archiving and the daily dump to R2. Also run on mainnet:
 every alert once, reaching `ALERT_URL`; the one-repository-down test
 (design §7); a dump that the dump credential could neither overwrite nor
-delete (R2's bucket lock answered 409); and the cut-over below, with
+delete (R2's bucket lock answered 409); and the API on the cluster, with
 `zold-api@mainnet`, `cloudflared-zold-mainnet` and `zold-deploy@mainnet.timer`
 following `production`. Mainnet's `TRANSF_RPC_URL` is Pocket's public
 `https://base.api.pocket.network`: `mainnet.base.org` refuses `eth_getLogs`.
-Not run yet: listing the dump with a read-only credential, a restore
-drill, and anything for testnet.
+Not run yet: listing the dump with a read-only credential, and a restore
+drill.
 Everything marked S7b below needs the owner's host and account.
 
 ## Files
@@ -88,12 +89,13 @@ the host:
 - `OCI_NAMESPACE`, `OWNER_AGE_RECIPIENT` (public key), `ALERT_URL`
   (`https://` only; provision refuses another scheme).
 - `/etc/zold/<dep>.env`: the deployment's environment, plus `DATABASE_URL`,
-  `TRANSF_DB_PATH`, `TRANSF_API_PORT` (`host.env.example` lists them), no
+  `TRANSF_DATA_DIR` (`/var/lib/zold-<dep>`, the operator enrolment file),
+  `TRANSF_API_PORT` (`host.env.example` lists them), no
   `export` lines (a systemd `EnvironmentFile`). `host.env` holds assignments
   only: provision and the jobs refuse `export`, `declare`, `readonly`, `set`
   or `eval` in it.
 - `/etc/zold/<dep>.deployments.json` (root, 600): the deployment's
-  `deployments.json` (a lease writes it from an environment variable). `production` carries none, and
+  `deployments.json`. `production` carries none, and
   `/api/health` needs it, so the deploy copies it into every release.
 - The Cloudflare tunnel token for `cloudflared service install`.
 - For drills: an OCI user with a read-only credential (read and list) on the
@@ -108,7 +110,6 @@ On the instance, from a checkout of main:
 sudo install -d -m 700 /etc/zold-host
 sudo install -m 600 scripts/oracle-host/host.env.example /etc/zold-host/host.env  # then fill it
 sudo scripts/oracle-host/provision.sh mainnet
-sudo scripts/oracle-host/provision.sh testnet
 scripts/oracle-host/toolchain-check.sh
 ```
 
@@ -173,104 +174,17 @@ migration has applied, an older build refuses to start
 alerts and leaves the new release in place: the fix is a new commit on main,
 never a redeploy of an older build or a hand-edited schema.
 
-## Cut-over (S8, at the owner's time)
+## Rollback
 
-The steps of design §6. Mainnet has run them all except the restore drill
-of step 1, which it still owes (`docs/status.md`); testnet is next. Each
-deployment is imported: accounts, Safes, passkeys and IBANs carry over, and
-no one signs up again.
-
-1. Preconditions: `check:pg` on the release's commit against a scratch
-   Postgres 17 (the host's `pg_hba` rejects its temporary roles and
-   databases, by design), `npm run preflight` with the deployment's environment, one restore
-   drill passed (below), the S5 report run on a copy of that deployment's
-   `db.json` with no blocking finding.
-2. Drain (§6 step 2), then stop the API on the lease.
-3. Copy `db.json` off the lease with `scripts/backup-db.sh`; keep the lease
-   and its volume, stopped, until the owner closes it.
-4. On the host, as the deploy user:
-   `DATABASE_URL=postgresql://zold_owner@/zold?host=/run/postgresql-<dep>&port=<port> npm run pg-import -- import <db.json>`
-   (it verifies counts and hashes both ways before its `COMMIT`). Any
-   mismatch: stop, start the lease again on its `db.json`.
-5. Set `STORE_BACKEND=postgres` in `/etc/zold/<dep>.env`,
-   `systemctl start zold-api@<dep>`, wait for `/api/health`, then point the
-   tunnel's hostname at the host's `cloudflared`.
-6. Smoke (§6 step 7). No money moves in the smoke.
-7. Rollback: design §6, "Rollback" (`zold_app` `NOLOGIN`, export with
-   `pg-export`, a JSON API on that `db.json`; with the lease closed, as
-   mainnet's is, on a new lease or host).
-
-## Testnet cut-over: zoldhq.com (plan, the owner's to approve)
-
-zoldhq.com (Base Sepolia, Monerium sandbox) still runs the JSON store on
-its Akash lease, which follows `production` and keeps `/data/db.json` (and
-`/data/backups/`, up to 30 plaintext copies) on the lease volume. Closing
-the lease deletes every account, so the lease stays up until step 9. The
-owner runs or approves every step that touches the host, the lease or the
-tunnel. The JSON backend is deleted from the code only after step 8.
-
-The hostname stays `zoldhq.com`: its users' passkeys are bound to that RP
-ID, so a move to another name would lock them out. Only the tunnel's
-connector moves.
-
-1. **Host half.** As for mainnet, on `oracle-arm`: the `/srv/pg/testnet`
-   volume (or loop image), the `TESTNET_*` values in `host.env`,
-   `provision.sh testnet`, `toolchain-check.sh`, `pgbackrest check` and a
-   first full backup to each repository, each alert once. `HUB_TESTNET=0`.
-2. **Restore drill.** One drill of the testnet cluster (above), before it
-   holds data. This is also the first timed testnet rebuild the recovery
-   target asks for.
-3. **API environment.** `/etc/zold/testnet.env`: the lease's environment
-   (the values in the owner's `.env.age`, not `.env.mainnet.age`) plus
-   `STORE_BACKEND=postgres`,
-   `DATABASE_URL=postgresql://zold_app@/zold?host=/run/postgresql-testnet&port=5433`,
-   `TRANSF_DB_PATH=/var/lib/zold-testnet/db.json` (only its directory is
-   used, for the operator enrolment file) and `TRANSF_API_PORT=3001`.
-   `/etc/zold/testnet.deployments.json`: the lease's `deployments.json`
-   (chain 84532). With both in place the deploy timer starts the API on the
-   empty, migrated database: keep the tunnel on the lease until step 7.
-   Stop `zold-api@testnet` again before step 6.
-4. **Preconditions.** `check:pg` on the commit `production` points at;
-   `npm run preflight` with the testnet environment.
-5. **Report on an early copy.** On the lease shell, `scripts/backup-db.sh`
-   (age-encrypted; needs `age` and the recipients there). Decrypt it as in
-   step 7 and run `npm run pg-import -- report /run/zold-import/db.json`
-   (no database needed), then `rm` it. Any blocking finding is fixed on the
-   lease before the downtime.
-6. **Drain and stop.** No transfer, crypto send or safe op in a non-final
-   state, no no-reference SEPA transfer waiting (design §6 step 2). Stop the
-   API on the lease so that `start.mjs` does not start it again (the owner
-   stops it the way mainnet's was stopped); keep the lease and its volume.
-   Take the final `scripts/backup-db.sh` copy.
-7. **Import.** Copy the final `.age` to the host. Decrypt it on the owner's
-   machine and stream it over SSH into an owner-only file on a tmpfs
-   (`/run/zold-import/db.json`, the deploy user's, mode 600), since
-   `pg-import` reads the file twice. As `zold-deploy-testnet`:
-   `DATABASE_URL=postgresql://zold_owner@/zold?host=/run/postgresql-testnet&port=5433 npm run pg-import -- import /run/zold-import/db.json`,
-   then `verify` on the same file. Then `rm` it. A mismatch: stop, and
-   start the lease again on its `db.json`.
-8. **Switch.** `systemctl start zold-api@testnet`, wait for
-   `/api/health`, install the host `cloudflared` for the zoldhq.com tunnel
-   (the lease's tunnel token, as mainnet did) and stop the lease's
-   `cloudflared`, so the tunnel has one connector. Smoke: passkey sign-in
-   on zoldhq.com, balances, the last transfers, the admin audit on
-   admin.zoldhq.com. No money moves.
-9. **Close.** The lease (and its plaintext `/data/backups/`) is closed only
-   at the owner's word. Rollback until then: point the tunnel back at the
-   lease and start its API on its `db.json`, while Postgres has taken no
-   write.
-
-After step 8 the code change that deletes the JSON backend can merge:
-`pg-import` (it reads `db.json` through the JSON store's loader), `pg-export`
-and the JSON rollback above go with it, and rollback is a point-in-time
-restore. `TRANSF_DB_PATH` then names only the data directory, renamed in the
-same change, which edits both `/etc/zold/<dep>.env` files.
+A point-in-time restore of the cluster ("Host loss and rebuild", step 4 with
+`--type=time`), never a redeploy of an older build. Writes after the target
+time are lost: the reconciler reports the drift.
 
 ## Host loss and rebuild
 
 Target (the owner's, design §7.1): service back within 4
 hours of the decision to rebuild, losing at most the last minute of writes
-while archiving keeps up. Mainnet first, testnet the same way after.
+while archiving keeps up.
 
 1. New Ampere A1 instance, same image, same or second EU region; one block
    volume per cluster mounted on `/srv/pg/<dep>`. A tenancy limited to one
@@ -342,10 +256,9 @@ files).
 5. Log on the board: repository, LSNs, and the time from "instance
    requested" to "check passed". Delete the instance.
 
-The service part of the target is timed on testnet: once before the
-cut-over, then quarterly, testnet is rebuilt for real (its old API stopped
-first), the tunnel moved and the smoke run; log "instance requested" to
-"smoke passed".
+The drill times the data part of the target only: there is no second
+deployment to rebuild for real, so the service part (API up, tunnel moved,
+smoke) is untimed.
 
 ## The hub: write stop and hub-only restore
 
@@ -381,21 +294,13 @@ LIMIT 0` and ends `hub_app`/`hub_owner` sessions when `hub` passes
 
 On mainnet, done: provisioning, `pgbackrest check` and a first full backup
 to each repository, the one-repository-down test, the alerts, and the
-dump-lock refusal. Testnet has done none of it.
+dump-lock refusal. Left:
 
-- Provision both clusters; the toolchain check on the host.
-- `pgbackrest check` against both repositories; a first full backup to each.
-- The one-repository-down test: block `repo2` (an iptables drop to its
-  endpoint), write, watch `pg_wal`, `pg_stat_archiver` and the alerts; record
-  in design §7 whether a segment in `repo1` only is reported archived.
-- Each alert fires once (archiver failure, backlog, disk, `pgbackrest check`,
-  hub size and stop) and reaches `ALERT_URL`.
 - A dump object: the first daily dump (`pgops.sh <dep>-dump`) is uploaded
   and listed with the read-only credential, and the dump credential is
   refused an overwrite and a delete (on R2, by the bucket lock). On R2 this
   is the only test of the dump's own upload: `pgbackrest check` uses another
   client and bucket. On mainnet, the listing has so far used only the dump
   credential, not a read-only one.
-- The first restore drill and the first testnet rebuild, timed against the
-  target.
+- The first restore drill, timed against the target.
 - The console check for an idle-reclamation notice on the instance.

@@ -26,8 +26,6 @@ import path from "node:path";
 import express from "express";
 import type { Organisation, Role } from "../services/api/src/domain/types.js";
 import { businessOrg, gatedEurAccount, member } from "./_org-fixtures.js";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-payment-review-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.TRANSF_RPC_URL ??= "http://127.0.0.1:18545";
 process.env.LOCAL_HARNESS = "";

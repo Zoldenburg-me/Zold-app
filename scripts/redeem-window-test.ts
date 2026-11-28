@@ -20,8 +20,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { hardhatNode } from "./_free-port.js";
-
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 process.env.SEPA_FEE_EUR = "0";
 // A live deployment: without it the executor refuses for that reason first.
 process.env.MONERIUM_CLIENT_ID = "redeem-window-client";

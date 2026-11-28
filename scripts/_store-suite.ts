@@ -1,11 +1,9 @@
 /**
- * One suite for every store backend (services/api/src/store/backend.ts): the
- * same calls and the same expectations on the JSON backend, on PGlite
- * (store-backend-test.ts, offline) and on Postgres 17 (store-pg-test.ts).
- * A backend passes when it behaves as store.ts does today.
+ * One suite for the store backend (services/api/src/store/backend.ts): the
+ * same calls and the same expectations on PGlite (store-backend-test.ts,
+ * offline) and on Postgres 17 (store-pg-test.ts).
  *
- * Run on an empty store. Rows are compared as JSON, since the JSON backend
- * hands out live rows and Postgres hands out parsed copies.
+ * Run on an empty store.
  */
 import assert from "node:assert/strict";
 import type { StoreBackend } from "../services/api/src/store/backend.js";
@@ -13,7 +11,6 @@ import type { Sql } from "../services/api/src/store/pg/sql.js";
 import { DEFAULT_CHART, DEFAULT_RULES } from "../services/api/src/domain/coa.js";
 import { auditEntry } from "../services/api/src/audit.js";
 
-const json = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const iso = (msFromNow: number) => new Date(Date.now() + msFromNow).toISOString();
 const DAY = 24 * 60 * 60 * 1000;
 const hash = (b: string) => `0x${b.repeat(32)}`;
@@ -290,8 +287,8 @@ export async function storeSuite(s: StoreBackend): Promise<void> {
   assert.equal(await s.isWebhookProcessed("wh-1"), true);
   assert.equal(await s.isWebhookProcessed("wh-2"), false);
   const issue = { orderId: "ord-1", userId: "u_a", amountEur: 5, processedAt: now, recordedAt: now };
-  assert.deepEqual(json(await s.recordMoneriumIssue(issue)), issue);
-  assert.deepEqual(json(await s.recordMoneriumIssue({ ...issue, amountEur: 6 })), issue, "the first record stands");
+  assert.deepEqual(await s.recordMoneriumIssue(issue), issue);
+  assert.deepEqual(await s.recordMoneriumIssue({ ...issue, amountEur: 6 }), issue, "the first record stands");
 
   // ── Receipt shares and documents ─────────────────────────────────────────
   await s.addReceiptShare({ id: "rs_1", slug: "slug-1", transferId: "t_1", userId: "u_a", fields: {} as any, createdAt: now, updatedAt: now, expiresAt: iso(DAY) });
@@ -436,7 +433,7 @@ export async function storeSuite(s: StoreBackend): Promise<void> {
   assert.deepEqual(await s.list("processedMoneriumOrders"), ["ord-2", "ord-1"]);
   assert.deepEqual(await s.list("processedMoneriumWebhooks"), ["wh-1"]);
   assert.deepEqual(await s.list("cryptoDepositCursor"), { "84532": "12345678901234567891" });
-  assert.deepEqual(json(await s.list("moneriumIssueOrders")), [issue]);
+  assert.deepEqual(await s.list("moneriumIssueOrders"), [issue]);
   assert.deepEqual((await s.list("transfers")).map((x) => x.id), ["t_1", "t_other", "t_rev", "t_held", "t_rev2"]);
   assert.equal((await s.list("audit")).length, 6);
   assert.deepEqual((await s.list("organisations")).map((x) => x.id), ["org_a", "org_b"]);

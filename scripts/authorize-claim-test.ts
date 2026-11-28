@@ -19,8 +19,6 @@ import "./_local-chain.js";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
-
 const { initStore, store } = await import("../services/api/src/store.js");
 
 await initStore();

@@ -59,8 +59,6 @@ const smtp = net.createServer((sock) => {
   });
 });
 await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(os.tmpdir(), "zold-email-")), "db.json");
 process.env.EMAIL_VERIFICATION = "1";
 process.env.SMTP_HOST = "127.0.0.1";
 process.env.SMTP_PORT = String((smtp.address() as net.AddressInfo).port);
@@ -385,7 +383,7 @@ await t("signup: with verification on, only a confirmed email holds the address"
 const { spawnSync } = await import("node:child_process");
 const probe = (env: Record<string, string>, code: string) =>
   spawnSync(process.execPath, ["--import", "tsx", "-e", code], {
-    env: { ...process.env, TRANSF_DB_PATH: process.env.TRANSF_DB_PATH!, SMTP_HOST: "", SMTP_USER: "", SMTP_PASS: "", MAIL_FROM: "", ...env },
+    env: { ...process.env, SMTP_HOST: "", SMTP_USER: "", SMTP_PASS: "", MAIL_FROM: "", ...env },
     encoding: "utf8",
   });
 

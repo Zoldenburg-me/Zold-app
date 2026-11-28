@@ -7,10 +7,10 @@ import "./_local-chain.js";
 /**
  * The store is PGlite in the API's memory (_test-env.ts sets
  * DATABASE_URL=pglite:memory): every start is empty, as the fresh chain
- * needs, and nothing touches a working database. TRANSF_DB_PATH places the
- * data directory (the operator enrolment file) under data/.
+ * needs, and nothing touches a working database. The data directory (the
+ * operator enrolment file) is data/.
  */
-process.env.TRANSF_DB_PATH = "data/db.dev.json";
+process.env.ZOLD_TEST_DATA_DIR = process.env.TRANSF_DATA_DIR = "data";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

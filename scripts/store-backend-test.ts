@@ -1,9 +1,8 @@
 /**
- * The store suite (_store-suite.ts) on the JSON backend and on the Postgres
- * backend over PGlite, plus what only Postgres has: the migration runner,
- * the keys of 0001_init.sql, the shared payment-handle namespace, the
- * DATABASE_URL rules, and the PGlite features §4 of
- * docs/postgres-store-design.md relies on.
+ * The store suite (_store-suite.ts) on the Postgres backend over PGlite,
+ * plus the migration runner, the keys of 0001_init.sql, the shared
+ * payment-handle namespace, the DATABASE_URL rules, and the PGlite features
+ * §4 of docs/postgres-store-design.md relies on.
  *
  * Offline: PGlite is Postgres compiled to WASM, in process. It serialises
  * every query, so nothing here shows a race; store-pg-test.ts runs the suite
@@ -11,8 +10,6 @@
  */
 // Must be first: pins chain, keys and a throwaway database.
 import "./_local-chain.js";
-// The JSON backend zoldhq.com runs until its cut-over (docs/oracle-host.md "Testnet cut-over"); PGlite is opened explicitly below.
-process.env.STORE_BACKEND = "json";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -22,9 +19,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { conditionalWriteSuite, keptRowsSuite, outboxSuite, storeSuite } from "./_store-suite.js";
 
 const tmp = mkdtempSync(path.join(tmpdir(), "zold-store-backend-"));
-process.env.TRANSF_DB_PATH = path.join(tmp, "db.json");
 
-const { initStore, store } = await import("../services/api/src/store.js");
 const { createPgStore } = await import("../services/api/src/store/pg/backend.js");
 const { assertSchemaCurrent, migrate, readMigrations, transactionControl } = await import("../services/api/src/store/pg/migrate.js");
 const { databaseUrlIsLocal, pgliteDatabase, pgPoolConfig } = await import("../services/api/src/store/pg/sql.js");
@@ -35,141 +30,7 @@ const NEXT_NAME = String(NEXT).padStart(4, "0");
 
 const pglite = async () => pgliteDatabase((await PGlite.create()) as never);
 
-// ── The suite, on both backends ────────────────────────────────────────────
-await initStore();
-await storeSuite(store);
-await conditionalWriteSuite(store);
-await outboxSuite(store);
-console.log("ok - store suite on the JSON backend");
-
-// ── The JSON backend's mutex, transactions and copies (§3) ─────────────────
-{
-  const { readFileSync } = await import("node:fs");
-  const onDisk = () => JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8"));
-  const now = new Date().toISOString();
-  await store.addOrganisation({ id: "org_mx", type: "business", name: "Before", createdAt: now, updatedAt: now } as any, false);
-  assert.equal(onDisk().organisations.find((o: any) => o.id === "org_mx")?.name, "Before", "a write outside a transaction is on disk when it resolves");
-
-  let release!: () => void;
-  const gate = new Promise<void>((r) => (release = r));
-  let readDone = false;
-  const tx = store.tx(async (t) => {
-    await t.updateOrganisation("org_mx", { name: "Half" });
-    await gate;
-    await t.updateOrganisation("org_mx", { name: "After" });
-  });
-  await new Promise((r) => setTimeout(r, 0));
-  const read = store.findOrganisation("org_mx").then((o) => ((readDone = true), o));
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(readDone, false, "a read waits while a transaction holds the mutex");
-  assert.equal(onDisk().organisations.find((o: any) => o.id === "org_mx")?.name, "Before", "a transaction writes the file once, at its end");
-  release();
-  await tx;
-  assert.equal((await read)?.name, "After", "and then reads the committed state, never the half-made one");
-  assert.equal(onDisk().organisations.find((o: any) => o.id === "org_mx")?.name, "After");
-
-  // Store calls made from inside the callback, through `store` too, join it.
-  assert.equal(await store.tx(async () => (await store.findOrganisation("org_mx"))?.name), "After", "a nested call does not wait for its own transaction");
-
-  // A callback that throws keeps the writes it made: no rollback on JSON.
-  await assert.rejects(store.tx(async (t) => {
-    await t.updateOrganisation("org_mx", { name: "Thrown" });
-    throw new Error("boom");
-  }), /boom/);
-  assert.equal(onDisk().organisations.find((o: any) => o.id === "org_mx")?.name, "Thrown", "persisted: the JSON backend has no rollback");
-
-  // Rows are copies, both ways.
-  const a = (await store.findOrganisation("org_mx"))!;
-  a.name = "mutated";
-  assert.equal((await store.findOrganisation("org_mx"))?.name, "Thrown", "changing a row read changes nothing stored");
-  const patch = { name: "Patched" };
-  const written = await store.updateOrganisation("org_mx", patch);
-  patch.name = "later";
-  written.name = "later";
-  assert.equal((await store.findOrganisation("org_mx"))?.name, "Patched", "nor does changing the patch or the row returned");
-  assert.notEqual(await store.list("organisations"), await store.list("organisations"), "a list is a copy too");
-
-  // Calls run one at a time, in the order they were made.
-  const order: number[] = [];
-  await Promise.all([1, 2, 3].map((n) => store.updateOrganisation("org_mx", { name: `N${n}` }).then(() => order.push(n))));
-  assert.deepEqual(order, [1, 2, 3]);
-  assert.equal((await store.findOrganisation("org_mx"))?.name, "N3");
-
-  // A state-change listener runs inside the write and its outbox row goes to
-  // disk with the state; the outbox's listeners run only once that write is
-  // on disk: a call that releases the mutex to a transaction never fires that
-  // transaction's announcement before the transaction persisted.
-  {
-    await store.addTransfer({ id: "t_ann_a", userId: "u", quoteId: "q_ann_a", state: "CREATED", txs: [], createdAt: now, updatedAt: now } as any);
-    await store.addTransfer({ id: "t_ann_b", userId: "u", quoteId: "q_ann_b", state: "CREATED", txs: [], createdAt: now, updatedAt: now } as any);
-    store.onTransferStateChange((t) => (t.id.startsWith("t_ann_") ? { kind: "test.ann", payload: { transferId: t.id, state: t.state } } : undefined));
-    const heard: string[] = [];
-    store.onOutboxWritten(() => {
-      const disk = onDisk();
-      const rows = disk.outbox.filter((r: any) => r.kind === "test.ann");
-      heard.push(rows.map((r: any) => `${r.payload.transferId}:${disk.transfers.find((x: any) => x.id === r.payload.transferId)?.state}`).join(","));
-    });
-    let letGo!: () => void;
-    const gate = new Promise<void>((r) => (letGo = r));
-    const a = store.updateTransfer("t_ann_a", { state: "DEBITED" });
-    const b = store.tx(async (t) => {
-      await t.updateTransfer("t_ann_b", { state: "DEBITED" });
-      await gate;
-    });
-    await a;
-    await new Promise((r) => setTimeout(r, 20));
-    assert.deepEqual(heard, ["t_ann_a:DEBITED"], "the transaction's row is not announced while it is open");
-    letGo();
-    await b;
-    await new Promise((r) => setTimeout(r, 0));
-    assert.deepEqual(heard, ["t_ann_a:DEBITED", "t_ann_a:DEBITED,t_ann_b:DEBITED"], "each row on disk with its state change when announced");
-  }
-
-  // A response sent inside a transaction goes out after the file write; one
-  // from a transaction that throws is dropped for the error handler's.
-  {
-    const express = (await import("express")).default;
-    const { sendAfterCommit } = await import("../services/api/src/http/send-after-commit.js");
-    let letGo!: () => void;
-    const gate = new Promise<void>((r) => (letGo = r));
-    const app = express().use(sendAfterCommit);
-    app.post("/ok", async (_req, res) => {
-      await store.tx(async (t) => {
-        await t.updateOrganisation("org_mx", { name: "Answered" });
-        res.status(201).json({ name: "Answered" });
-        await gate;
-      });
-    });
-    app.post("/boom", async (_req, res, next) => {
-      await store.tx(async () => {
-        res.json({ ok: true });
-        throw new Error("after the answer");
-      }).catch(next);
-    });
-    app.use(((_err, _req, res, _next) => void res.status(500).json({ error: "internal" })) as import("express").ErrorRequestHandler);
-    const server = app.listen(0, "127.0.0.1");
-    await new Promise<void>((r) => server.once("listening", () => r()));
-    const url = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
-    try {
-      let answered = false;
-      const ok = fetch(`${url}/ok`, { method: "POST" }).then((r) => ((answered = true), r));
-      await new Promise((r) => setTimeout(r, 50));
-      assert.equal(answered, false, "no answer while the transaction is open");
-      letGo();
-      const r = await ok;
-      assert.equal(r.status, 201);
-      assert.equal(onDisk().organisations.find((o: any) => o.id === "org_mx")?.name, "Answered");
-      const boom = await fetch(`${url}/boom`, { method: "POST" });
-      assert.equal(boom.status, 500, "the held 200 is dropped; the error handler answers");
-    } finally {
-      server.close();
-    }
-  }
-  await assert.rejects(store.lockUser("u_x"), /lockUser outside a store\.tx holds nothing/);
-  await assert.rejects(store.lockKey("k"), /lockKey outside a store\.tx holds nothing/);
-  console.log("ok - JSON backend: every call behind one mutex, store.tx holds it, rows are copies, a write is on disk when it resolves");
-}
-
+// ── The suite on PGlite ────────────────────────────────────────────────────
 {
   const db = await pglite();
   const version = (await db.query<{ v: string }>("SELECT current_setting('server_version_num') AS v")).rows[0].v;
@@ -513,49 +374,27 @@ console.log("ok - store suite on the JSON backend");
   console.log("ok - DATABASE_URL: statement, idle-in-transaction and connect timeouts on every pool; socket and loopback plain; another host on real money needs verify-full and a CA; no URL echoed");
 }
 
-// ── STORE_BACKEND ──────────────────────────────────────────────────────────
+// ── Production's store rules (config/env.ts) ───────────────────────────────
 {
-  const run = (env: Record<string, string | undefined>) =>
+  // "" rather than undefined: env.ts loads .env only for variables the process lacks.
+  const run = (env: Record<string, string>) =>
     spawnSync(process.execPath, ["--import", "tsx", "-e", "await import('./services/api/src/config/env.ts')"], {
-      env: { ...process.env, DATABASE_URL: undefined, TRANSF_CHAIN_ID: undefined, ...env },
+      env: { ...process.env, NODE_ENV: "production", TRANSF_DATA_DIR: tmp, DATABASE_URL: "postgresql:///zold?host=/tmp", ...env },
       encoding: "utf8",
     });
-  const url = "postgresql:///zold?host=/tmp";
-  const typo = run({ STORE_BACKEND: "pg" });
-  assert.notEqual(typo.status, 0);
-  assert.match(typo.stderr, /STORE_BACKEND must be json or postgres/);
-  // A real-money chain takes Postgres; the pool's TLS rule above guards a host
-  // that is not this machine (pgPoolConfig with realMoney).
-  for (const chain of [undefined, "8453", "100"]) {
-    const real = run({ STORE_BACKEND: "postgres", DATABASE_URL: url, TRANSF_CHAIN_ID: chain });
-    assert.equal(real.status, 0, `chain ${chain ?? "default"}: ${real.stderr}`);
-    assert.match(run({ STORE_BACKEND: "postgres", TRANSF_CHAIN_ID: chain }).stderr, /needs DATABASE_URL/);
-  }
-  const noUrl = run({ STORE_BACKEND: "postgres", TRANSF_CHAIN_ID: "84532" });
+  const ok = run({});
+  assert.equal(ok.status, 0, ok.stderr);
+  const noUrl = run({ DATABASE_URL: "" });
   assert.notEqual(noUrl.status, 0);
-  assert.match(noUrl.stderr, /needs DATABASE_URL/);
-  const testnet = run({ STORE_BACKEND: "postgres", DATABASE_URL: url, TRANSF_CHAIN_ID: "84532" });
-  assert.equal(testnet.status, 0, testnet.stderr);
-  assert.equal(run({ STORE_BACKEND: "json" }).status, 0);
-  // Production asks for the JSON store's acknowledgement only when the JSON store is used.
-  // Both set explicitly: env.ts loads .env only for variables the process lacks.
-  const prod = (env: Record<string, string | undefined>) =>
-    spawnSync(process.execPath, ["--import", "tsx", "-e", "await import('./services/api/src/config/production.ts')"], {
-      env: { ...process.env, DATABASE_URL: undefined, TRANSF_CHAIN_ID: "8453", NODE_ENV: "production", STORE_BACKEND: "json", ALLOW_PLAINTEXT_STORE: "", ...env },
-      encoding: "utf8",
-    });
-  const prodJson = prod({});
-  assert.match(prodJson.stderr, /production configuration is incomplete/, prodJson.stderr);
-  assert.match(prodJson.stderr, /ALLOW_PLAINTEXT_STORE=1 is required/);
-  const prodPg = prod({ STORE_BACKEND: "postgres", DATABASE_URL: url });
-  assert.match(prodPg.stderr, /production configuration is incomplete/, prodPg.stderr);
-  assert.doesNotMatch(prodPg.stderr, /ALLOW_PLAINTEXT_STORE/);
-  // DATABASE_URL=pglite: (dev and the suites): refused under NODE_ENV=production.
-  const pgliteProd = run({ STORE_BACKEND: "postgres", DATABASE_URL: "pglite:memory", TRANSF_CHAIN_ID: "84532", NODE_ENV: "production" });
+  assert.match(noUrl.stderr, /NODE_ENV=production needs DATABASE_URL/);
+  const noDir = run({ TRANSF_DATA_DIR: "" });
+  assert.notEqual(noDir.status, 0);
+  assert.match(noDir.stderr, /NODE_ENV=production needs TRANSF_DATA_DIR/);
+  const pgliteProd = run({ DATABASE_URL: "pglite:memory" });
   assert.notEqual(pgliteProd.status, 0);
   assert.match(pgliteProd.stderr, /never NODE_ENV=production/);
-  assert.equal(run({ STORE_BACKEND: "postgres", DATABASE_URL: "pglite:memory", NODE_ENV: "test" }).status, 0);
-  console.log("ok - STORE_BACKEND: json or postgres; postgres needs DATABASE_URL, on any chain; production asks ALLOW_PLAINTEXT_STORE of json only and refuses pglite:");
+  assert.equal(run({ NODE_ENV: "test", DATABASE_URL: "pglite:memory" }).status, 0, "pglite: outside production");
+  console.log("ok - NODE_ENV=production needs TRANSF_DATA_DIR and DATABASE_URL and refuses pglite:");
 }
 
 // ── The API's store on DATABASE_URL=pglite: (store.ts openPglite) ──────────
@@ -563,7 +402,7 @@ console.log("ok - store suite on the JSON backend");
   const dir = path.join(tmp, "pglite");
   const run = (code: string) =>
     spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `const { initStore, store } = await import("./services/api/src/store.ts"); await initStore(); ${code}`], {
-      env: { ...process.env, STORE_BACKEND: "postgres", DATABASE_URL: `pglite:${dir}`, NODE_ENV: "test" },
+      env: { ...process.env, DATABASE_URL: `pglite:${dir}`, NODE_ENV: "test" },
       encoding: "utf8",
     });
   const now = new Date().toISOString();
@@ -572,5 +411,7 @@ console.log("ok - store suite on the JSON backend");
   const read = run(`console.log("name=" + (await store.findOrganisation("org_pgl"))?.name); process.exit(0);`);
   assert.equal(read.status, 0, read.stderr);
   assert.match(read.stdout, /name=Kept/, "a pglite:<dir> store is migrated on open and keeps its rows across a restart");
-  console.log("ok - DATABASE_URL=pglite:<dir>: migrated on open, the schema check passes, rows survive a restart");
+  // PGlite's own close sets process.exitCode to 0; a suite that failed and then closed its store would pass.
+  assert.equal(run("process.exitCode = 3; await store.close();").status, 3, "store.close keeps the exit code");
+  console.log("ok - DATABASE_URL=pglite:<dir>: migrated on open, the schema check passes, rows survive a restart, close keeps the exit code");
 }

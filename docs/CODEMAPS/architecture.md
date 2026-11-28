@@ -13,7 +13,7 @@ browser ─┬─ /            landing (site.css/site.js + landing.css, landing/
                 │
         services/api/src/server.ts  (wiring only: middleware → routers)
                 │
-   routes/* ──► domain/* (rules)  ──► store.ts ──► store/db.ts (JSON) | store/pg/ (Postgres)
+   routes/* ──► domain/* (rules)  ──► store.ts ──► store/pg/ (Postgres | PGlite)
       │            │
       │            └─► bookkeeping/* (statement, Belege, exports)
       └─► transfers/build.ts ──► orchestrator.ts ──► liquidity.ts ─► liquidity/*
@@ -47,4 +47,5 @@ crypto deposit via Candide forwarder → optional convert to EURe.
 app.zoldhq.com: the Oracle host on Postgres, Base mainnet
 (`docs/oracle-host.md`), the only deployment. zoldhq.com: the static website on
 Cloudflare Pages (`docs/zoldhq-static-site.md`). `TRANSF_CHAIN_ID` selects the chain.
+On Base Sepolia the dollar token is zUSD (usd-token.ts).
 `production` branch is built only by `scripts/build-production-branch.sh`.

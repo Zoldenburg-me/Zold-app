@@ -25,8 +25,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
 import { NOW, activeEurAccount, businessOrg, companyOrg, gatedEurAccount, member, personalOrg } from "./_org-fixtures.js";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-org-accounts-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 // EUR is open only where a user can connect Monerium. Set it here rather than
 // inherit it from the operator's .env, which CI and a clean checkout lack.

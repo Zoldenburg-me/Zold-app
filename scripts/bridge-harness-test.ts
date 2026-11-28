@@ -62,15 +62,6 @@ Object.assign(process.env, {
   PARTNER_HTTP_TIMEOUT_MS: "300",
 });
 
-// The database lives in a directory this run created, whatever
-// TRANSF_DB_PATH was on entry: the cleanup removes only that directory, so an
-// exported path to a working database is never touched. Set before the deploy
-// child and before any store import.
-const inheritedDb = process.env.TRANSF_DB_PATH;
-const inheritedDbBefore = inheritedDb && existsSync(inheritedDb) ? readFileSync(inheritedDb) : undefined;
-const DB_DIR = mkdtempSync(path.join(os.tmpdir(), "zold-bridge-harness-"));
-process.env.TRANSF_DB_PATH = path.join(DB_DIR, "db.json");
-
 let passed = 0;
 const ok = (label: string) => {
   passed++;
@@ -711,14 +702,5 @@ try {
   console.log(`\nbridge harness: ${passed} checks passed`);
 } finally {
   chainNode.child.kill();
-  rmSync(DB_DIR, { recursive: true, force: true });
-}
-if (inheritedDb) {
-  // Compared as digests: a failing compare of the bytes themselves would
-  // print the operator's database into the test output.
-  const digest = (b?: Buffer) => (b ? createHash("sha256").update(b).digest("hex") : "absent");
-  const after = existsSync(inheritedDb) ? readFileSync(inheritedDb) : undefined;
-  assert.ok(digest(after) === digest(inheritedDbBefore), `the run touched ${inheritedDb}`);
-  console.log(`   ok  TRANSF_DB_PATH on entry (${inheritedDb}) is untouched`);
 }
 process.exit(0);

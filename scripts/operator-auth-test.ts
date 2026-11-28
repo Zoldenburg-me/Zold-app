@@ -21,8 +21,8 @@ import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const dataDir = mkdtempSync(path.join(tmpdir(), "zold-operator-"));
-process.env.TRANSF_DB_PATH = path.join(dataDir, "db.json");
+// The API's data directory (_test-env.ts), where the enrolment file goes.
+const dataDir = process.env.TRANSF_DATA_DIR!;
 // Set, to show the variable opens nothing.
 const OLD_TOKEN = "operator-token-for-operator-auth-test-0123";
 process.env.KYC_OPERATOR_TOKEN = OLD_TOKEN;
@@ -254,7 +254,7 @@ await check("npm run operator:enrol writes a single-use enrolment next to the st
   const dir = mkdtempSync(path.join(tmpdir(), "zold-enrol-cli-"));
   const cli = (args: string[], env: Record<string, string>, input = "") =>
     spawnSync(process.execPath, ["--import", "tsx", "services/api/src/operators/enrol-cli.ts", ...args], {
-      cwd: ROOT, encoding: "utf8", input, env: { ...process.env, OPERATOR_ENROL_NAME: "", OPERATOR_ENROL_EMAIL: "", TRANSF_DB_PATH: path.join(dir, "db.json"), ...env },
+      cwd: ROOT, encoding: "utf8", input, env: { ...process.env, OPERATOR_ENROL_NAME: "", OPERATOR_ENROL_EMAIL: "", TRANSF_DATA_DIR: dir, ...env },
     });
   // The name and email never ride on argv (shell history): flags are refused.
   const flags = cli(["--name", "Owner", "--email", OWNER], {});
