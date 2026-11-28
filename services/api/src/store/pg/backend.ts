@@ -917,8 +917,9 @@ export function createPgStore(database: Database): StoreBackend {
         const own = await rows<Member>(t, TABLE.members, "user_id = $1", [userId]);
         const orgIds = [...new Set(own.map((m) => m.orgId))].sort();
         const members: Member[] = [];
+        const personal: string[] = [];
         for (const orgId of orgIds) {
-          await locked<Organisation>(t, TABLE.organisations, orgId);
+          if ((await locked<Organisation>(t, TABLE.organisations, orgId))?.type === "personal") personal.push(orgId);
           members.push(...(await rows<Member>(t, TABLE.members, "org_id = $1", [orgId], "FOR UPDATE")));
         }
         const refusal = deleteUserRefusal({
@@ -931,6 +932,11 @@ export function createPgStore(database: Database): StoreBackend {
         for (const m of members.filter((x) => x.userId === userId)) await save(t, TABLE.members, Object.assign(m, erasedMember(at)));
         await t.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
         await t.query("DELETE FROM payment_handles WHERE owner_kind = 'user' AND owner_id = $1", [userId]);
+        await t.query("DELETE FROM contacts WHERE org_id = ANY($1::text[])", [personal]);
+        await t.query("DELETE FROM imported_wallets WHERE org_id = ANY($1::text[])", [personal]);
+        // Personal requests only, as paymentRequestsForUser: a company link's userId is its maker.
+        await t.query("DELETE FROM payment_requests WHERE user_id = $1 AND doc->>'accountId' IS NULL", [userId]);
+        await t.query("DELETE FROM recovery_requests WHERE user_id = $1", [userId]);
         await t.query("DELETE FROM users WHERE id = $1", [userId]);
         return { ok: true as const };
       }),

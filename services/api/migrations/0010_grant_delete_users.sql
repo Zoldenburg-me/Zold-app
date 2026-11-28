@@ -1,6 +1,7 @@
--- zold_grant_app (0009) with DELETE on users: the operator's user deletion
--- (store.deleteUser) removes the row, for a GDPR erasure request. Money rows
--- keep the bare userId and stay undeletable.
+-- zold_grant_app (0009) with DELETE on users, payment_requests and
+-- recovery_requests: the operator's user deletion (store.deleteUser) removes
+-- them for a GDPR erasure request. Bookkeeping rows keep the bare userId and
+-- stay undeletable.
 CREATE OR REPLACE FUNCTION zold_grant_app(app name) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -14,7 +15,7 @@ DECLARE
     'quotes', 'sessions', 'operator_sessions', 'operator_credentials',
     'shopify_connections', 'shopify_deliveries', 'contacts', 'imported_wallets',
     'account_rules', 'cap_holds', 'pending_executions', 'outbox', 'payment_handles',
-    'users'
+    'users', 'payment_requests', 'recovery_requests'
   ];
 BEGIN
   EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM %I', s, app);

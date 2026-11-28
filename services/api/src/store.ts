@@ -941,9 +941,11 @@ export const jsonCore = {
   },
   /**
    * Erase a user for a GDPR request (routes/admin-users.ts): the users row,
-   * its sessions and payment handle go, and its org member rows lose name and
-   * email. Transfers, ledger, documents and audit keep the bare userId, which
-   * no longer resolves to a person. Refused as deleteUserRefusal says. The
+   * its sessions, payment handle, personal payment requests and recovery
+   * requests go, the personal org's contacts and imported wallets go, and its
+   * org member rows lose name and email. Bookkeeping stays: transfers, ledger,
+   * crypto deposits, documents and audit keep the bare userId, which no longer
+   * resolves to a person. Refused as deleteUserRefusal says. The
    * authorize and crypto-send claims lock the user row (store.lockUser), so
    * none lands between this check and the delete.
    */
@@ -959,6 +961,11 @@ export const jsonCore = {
     if (refusal) return refusal;
     db.users.splice(i, 1);
     db.sessions = db.sessions.filter((s) => s.userId !== userId);
+    const personal = new Set(db.organisations.filter((o) => orgIds.has(o.id) && o.type === "personal").map((o) => o.id));
+    db.contacts = db.contacts.filter((c) => !personal.has(c.orgId));
+    db.importedWallets = db.importedWallets.filter((w) => !personal.has(w.orgId));
+    db.paymentRequests = db.paymentRequests.filter((r) => !(r.userId === userId && !r.accountId));
+    db.recoveryRequests = db.recoveryRequests.filter((r) => r.userId !== userId);
     for (const m of db.members) if (m.userId === userId) Object.assign(m, erasedMember(at));
     persist();
     return { ok: true };
