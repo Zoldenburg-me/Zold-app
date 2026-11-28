@@ -67,6 +67,7 @@ export type AuditKind =
   /** An operator enrolled from a host-started link, or added a passkey. */
   | "operator.enrolled"
   | "operator.passkey_added"
+  | "operator.passkey_removed"
   /** An admin change refused for its approval (missing, wrong, replayed),
    *  and whether the session was ended for it. Never the header or body. */
   | "operator.step_up_refused"
