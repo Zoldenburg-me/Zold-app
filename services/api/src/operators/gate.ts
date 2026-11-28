@@ -47,9 +47,20 @@ export function adminNotReady(): string | undefined {
   if (!OPERATOR.adminOriginExplicit) return "ADMIN_ORIGIN is not set: the dashboard runs only on an origin of its own";
   if (!OPERATOR.adminOrigin.startsWith("https://")) return "ADMIN_ORIGIN must use https";
   if (SECURITY.origins.includes(OPERATOR.adminOrigin)) return "ADMIN_ORIGIN must not be one of the app's WEBAUTHN_ORIGINS";
+  // The host policy matches on the host alone, and an app page under the
+  // admin host could ask for an operator passkey: neither may be shared.
+  const shared = SECURITY.origins.find((o) => {
+    const h = hostOf(o);
+    return h === OPERATOR.rpId || h.endsWith(`.${OPERATOR.rpId}`);
+  });
+  if (shared) return `ADMIN_ORIGIN's host must not be, or contain, an app host (${shared})`;
   if (!accessConfigured()) return "Cloudflare Access is not configured: set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD";
   return undefined;
 }
+
+const hostOf = (origin: string) => {
+  try { return new URL(origin).hostname; } catch { return ""; }
+};
 
 const lastReadAudit = new Map<string, number>();
 

@@ -229,6 +229,9 @@ export async function storeSuite(s: StoreBackend): Promise<void> {
   await s.addOperatorCredential("op_1", { credentialId: "oc-3", key: { jwk: {}, alg: "ES256" }, signCount: 0, label: "New host", rpId: "admin.zold.test", createdAt: now });
   assert.deepEqual((await s.findOperator("op_1"))?.credentials.map((c) => [c.credentialId, c.rpId]), [["oc-1", undefined], ["oc-3", "admin.zold.test"]]);
   assert.equal((await s.findOperatorCredential("oc-3"))?.credential.rpId, "admin.zold.test");
+  assert.deepEqual((await s.removeOperatorCredential("op_1", "oc-1")).credentials.map((c) => c.credentialId), ["oc-3"], "removed");
+  assert.equal(await s.findOperatorCredential("oc-1"), undefined, "and no longer found");
+  await assert.rejects(async () => await s.removeOperatorCredential("op_1", "oc-1"), /unknown operator credential/);
   await s.addOperatorSession({ id: "os_1", operatorId: "op_2", tokenHash: "oth-1", createdAt: now, lastUsedAt: now, expiresAt: iso(DAY) });
   assert.equal((await s.findOperatorSessionByTokenHash("oth-1"))?.id, "os_1");
   assert.equal((await s.touchOperatorSession("os_1")).lastUsedAt, now);

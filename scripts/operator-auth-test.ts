@@ -186,6 +186,8 @@ await check("a hosted deployment refuses the dashboard until it has an https adm
     ["an http admin origin", { hardened: true }],
     ["the user app's origin", { hardened: true, adminOrigin: "https://zold.example" }],
     ["no Access", { hardened: true, adminOrigin: HTTPS_ADMIN, accessTeamHost: "" }],
+    ["the app's host on another port", { hardened: true, adminOrigin: "https://zold.example:8443", rpId: "zold.example" }],
+    ["a parent of the app's host", { hardened: true, adminOrigin: "https://example", rpId: "example" }],
   ];
   SECURITY.origins.push("https://zold.example");
   try {
@@ -233,6 +235,11 @@ await check("an ADMIN_ORIGIN ending in a dot is refused at start", async () => {
   });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /ADMIN_ORIGIN must not end in a dot/);
+  const boot = (origin: string) => spawnSync(process.execPath, ["--import", "tsx", "-e", 'await import("./services/api/src/config.js")'], {
+    cwd: ROOT, encoding: "utf8", env: { ...process.env, ADMIN_ORIGIN: origin },
+  }).stderr;
+  assert.match(boot("https://Admin.test:443"), /written as the browser writes it: https:\/\/admin\.test/, "names the form to use");
+  assert.match(boot("https://203.0.113.5"), /not an IP address/);
 });
 
 console.log("enrolment");
@@ -512,9 +519,32 @@ await check("passkeys made for another RP ID do not count toward the cap and are
   assert.equal(before.body.code, "PASSKEYS_OTHER_HOST");
   const third = await operatorKit({ base: BASE, origin: ADMIN, rpId: "admin.test", dataDir, name: "Third", email: "third@example.com", accessJwt: () => thirdJwt });
   assert.equal(third.operator.id, id, "re-enrols onto the same operator");
-  assert.deepEqual((third.operator as any).passkeys.map((p: any) => p.label), ["Soft key"], "only the usable passkey is listed");
+  assert.deepEqual((third.operator as any).passkeys.map((p: any) => [p.label, p.usable]), [
+    ["Old 1", false], ["Old 2", false], ["Old 3", false], ["Old 4", false], ["Old 5", false], ["Soft key", true],
+  ], "every passkey is listed, the other host's marked");
   const c = await req("POST", "/api/admin/auth/login/challenge", {}, { "cf-access-jwt-assertion": thirdJwt });
   assert.deepEqual(c.body.allowCredentials.map((x: any) => x.id), [(await store.findOperator(id))!.credentials[5].credentialId]);
+});
+await check("an operator removes a passkey with a fresh approval, but never their last one for this host", async () => {
+  const third = await operatorKit({ base: BASE, origin: ADMIN, rpId: "admin.test", dataDir, name: "Third", email: "third@example.com", accessJwt: () => thirdJwt });
+  const before = (await store.findOperatorByEmail("third@example.com"))!.credentials.length;
+  const noApproval = await req("POST", "/api/admin/auth/passkeys/remove", { credentialId: "old-1" }, third.headers());
+  assert.equal(noApproval.status, 403, "a change needs an approval");
+  const r = await third.call("POST", "/api/admin/auth/passkeys/remove", { credentialId: "old-1" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(!r.body.operator.passkeys.some((p: any) => p.credentialId === "old-1"));
+  assert.equal((await store.findOperatorByEmail("third@example.com"))!.credentials.length, before - 1);
+  assert.ok((await store.auditFor(undefined, 50)).some((e) => e.kind === "operator.passkey_removed"));
+  assert.equal((await third.call("POST", "/api/admin/auth/passkeys/remove", { credentialId: "old-1" })).status, 404, "already gone");
+  assert.equal((await third.call("POST", "/api/admin/auth/passkeys/remove", { credentialId: "old-1x" })).status, 404, "not theirs");
+  // Third has two usable passkeys now (the earlier enrolment and this one): one may go, the last may not.
+  const live = r.body.operator.passkeys.filter((p: any) => p.usable);
+  assert.equal(live.length, 2);
+  const mine = (await store.findOperatorByEmail("third@example.com"))!.credentials.find((c) => c.rpId === "admin.test" && c.credentialId !== third.passkey.credentialId)!;
+  assert.equal((await third.call("POST", "/api/admin/auth/passkeys/remove", { credentialId: mine.credentialId })).status, 200);
+  const last = await third.call("POST", "/api/admin/auth/passkeys/remove", { credentialId: third.passkey.credentialId });
+  assert.equal(last.status, 409);
+  assert.equal(last.body.code, "LAST_PASSKEY");
 });
 // Last: it locks this address out of sign-in for the rest of the run.
 await check("ten failed sign-ins lock the address, a right passkey included", async () => {
