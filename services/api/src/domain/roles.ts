@@ -157,6 +157,8 @@ export function wouldOrphanOrg(
 
 /** The part of an account that can prove it controls an email address. */
 export interface EmailProofSource {
+  email?: string;
+  emailVerifiedAt?: string;
   passkeySafe?: {
     candideRecovery?: { channels: { channel: string; target: string; verifiedAt?: string }[] };
   };
@@ -164,9 +166,10 @@ export interface EmailProofSource {
 
 /**
  * Whether this account has PROVEN it controls `email`, as opposed to having
- * typed it. Signup never sends a code, so `user.email` is a claim; the only
- * proof the platform holds is an email recovery channel, which Candide
- * verified with a one-time code sent to that address. An invitation is a seat
+ * typed it. `user.email` alone is a claim. Two proofs count: Zold's own email
+ * code (`emailVerifiedAt`, routes/email-verification.ts; cleared whenever the
+ * email changes, so it stays bound to `user.email`) or an email recovery
+ * channel Candide verified with a code to that address. An invitation is a seat
  * (up to owner, with payment approval), so it is accepted on the proof, never
  * on the claim — otherwise whoever registers the invited address first, or
  * is forwarded the link, takes the seat.
@@ -174,6 +177,7 @@ export interface EmailProofSource {
 export function emailIsProven(user: EmailProofSource, email: string): boolean {
   const needle = email.trim().toLowerCase();
   if (!needle) return false;
+  if (user.emailVerifiedAt && (user.email ?? "").trim().toLowerCase() === needle) return true;
   return (user.passkeySafe?.candideRecovery?.channels ?? []).some(
     (c) => c.channel === "email" && !!c.verifiedAt && c.target.trim().toLowerCase() === needle,
   );

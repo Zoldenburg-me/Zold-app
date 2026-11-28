@@ -663,13 +663,14 @@ export function createOrgRouter(requireSession: SessionResolver): express.Router
       if (!user?.email || user.email.trim().toLowerCase() !== member.email.toLowerCase()) {
         return res.status(403).json({ error: "This invitation was sent to a different email address." });
       }
-      // Typing the address at signup proves nothing; a code sent to it does.
+      // Typing the address at signup proves nothing; a code sent to it does
+      // (domain/roles.ts emailIsProven).
       // KYC.autoApprove is the harness seam (hardhat 31337 only, refused in
       // production) that approves test identities up front.
       if (!emailIsProven(user, member.email) && !KYC.autoApprove) {
         return res.status(403).json({
           error:
-            "Confirm you own this email first: add it as your email recovery channel (Settings → Recovery), enter the code it receives, then open the invitation again.",
+            "Confirm you own this email first: on Home, open \"Confirm your email\", enter the code it receives, then open the invitation again.",
           code: "EMAIL_UNVERIFIED",
         });
       }

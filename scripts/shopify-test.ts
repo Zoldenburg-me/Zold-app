@@ -403,6 +403,13 @@ await check("the org view lists the store and its checkouts and never the token"
   assert.ok(!text.includes(TOKEN) && !text.includes("accessTokenEnc"), "the store token crossed the API");
   assert.equal(r.body.endpoints.payment, `${API}/api/shopify/payment`);
 });
+await check("a request the same shop opened for another org is not listed", async () => {
+  const mine = (await store.list("paymentRequests")).find((x) => x.source.kind === "shopify" && x.source.shop === SHOP && x.orgId === org.id)!;
+  // The shop was connected to org2 before: its requests stay org2's.
+  await store.addPaymentRequest({ ...mine, id: randomUUID(), code: "OTHERORG000000", orgId: org2.id, source: { ...mine.source, externalId: `other-${mine.source.externalId}` } } as any);
+  const r = await call("GET", `/api/orgs/${org.id}/shopify`, { user: merchant.id });
+  assert.equal(r.body.requests.length, 4);
+});
 await check("a viewer sees the dashboard but a non-member does not", async () => {
   assert.equal((await call("GET", `/api/orgs/${org.id}/shopify`, { user: viewer.id })).status, 200);
   assert.equal((await call("GET", `/api/orgs/${org.id}/shopify`, { user: noPage.id })).status, 404);

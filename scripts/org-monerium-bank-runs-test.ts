@@ -593,12 +593,22 @@ try {
     assert.equal(held.data.availableEur, 70);
   });
 
+  // A line names an invoice only once Pay on it made it PAYING for that run
+  // (routes/business/drafts.ts): drafted bare, linked, then edited in.
+  const invoiceDraft = async (lines: any[]) => {
+    const d = await call("POST", "/org_co/drafts", "u_pia", { source: { kind: "account", accountId: "acc_co" }, lines: lines.map(({ invoiceId: _, ...l }) => l) });
+    assert.equal(d.status, 201, d.text);
+    const id = d.data.draft.id as string;
+    for (const l of lines) if (l.invoiceId) await store.updateInvoice(l.invoiceId, { state: "PAYING", payment: { draftId: id } } as any);
+    const p = await call("PATCH", `/org_co/drafts/${id}`, "u_pia", { lines: d.data.draft.lines.map((dl: any, i: number) => ({ ...lines[i], id: dl.id })) });
+    assert.equal(p.status, 200, p.text);
+    return id;
+  };
+
   await check("an owner clears a run's unclear line: the run line follows its row, and the invoice it paid waits for payment again", async () => {
     await reset();
     await store.addInvoice({ id: "inv_clear", orgId: "org_co", direction: "incoming", linkTokenHash: "h_inv_clear", state: "SUBMITTED", supplier: { name: "Bob GmbH", invoiceNumber: "inv_clear" }, lines: [], currency: "EUR", total: "25.00", payTo: { kind: "bank", bank: { iban: PAYEES[0].iban } }, createdByMemberId: "m_pia", createdAt: now, updatedAt: now } as any);
-    const d = await call("POST", "/org_co/drafts", "u_pia", { source: { kind: "account", accountId: "acc_co" }, lines: [{ contactId: "c_bob", invoiceId: "inv_clear", destination: { kind: "bank", bankAccountId: "c_bob_b", displayName: "Bob GmbH" }, asset: "EUR", amount: "25" }] });
-    const id = d.data.draft.id as string;
-    await store.updateInvoice("inv_clear", { state: "PAYING", payment: { draftId: id } } as any);
+    const id = await invoiceDraft([{ contactId: "c_bob", invoiceId: "inv_clear", destination: { kind: "bank", bankAccountId: "c_bob_b", displayName: "Bob GmbH" }, asset: "EUR", amount: "25" }]);
     mon.failAt = { n: 1, err: new MoneriumApiError("Monerium POST /orders failed (503)", 503) };
     assert.equal((await run(id)).data.code, "MONERIUM_UNSURE");
     const { syncInvoicePayment } = await import("../services/api/src/routes/business/state.js");
@@ -699,20 +709,18 @@ try {
     const inv = (id: string, total: string) => store.addInvoice({ id, orgId: "org_co", direction: "incoming", linkTokenHash: `h_${id}`, state: "SUBMITTED", supplier: { name: "Bob GmbH", invoiceNumber: id }, lines: [], currency: "EUR", total, createdByMemberId: "m_pia", createdAt: now, updatedAt: now } as any);
     await inv("inv_short", "25.00");
     const lines = [{ contactId: "c_bob", invoiceId: "inv_short", destination: { kind: "bank", bankAccountId: "c_bob_b", displayName: "Bob GmbH" }, asset: "EUR", amount: "10" }];
-    const d = await call("POST", "/org_co/drafts", "u_pia", { source: { kind: "account", accountId: "acc_co" }, lines });
-    assert.equal(d.status, 201, d.text);
-    const r = await start(d.data.draft.id);
+    const r = await start(await invoiceDraft(lines));
     assert.equal(r.status, 422, r.text);
     assert.match(r.data.problems[0].reason, /invoice is for €25\.00/);
     // The signing dialog shows only `error`: it carries what to correct.
     assert.match(r.data.error, /1 of 1 line\(s\) cannot be paid\. Nothing was sent\. This line pays €10\.00, but the invoice is for €25\.00/);
     // The full amount to an account the supplier did not give is refused too.
     await inv("inv_iban", "25.00");
-    const e = await call("POST", "/org_co/drafts", "u_pia", { source: { kind: "account", accountId: "acc_co" }, lines: [{ ...lines[0], invoiceId: "inv_iban", amount: "25" }] });
-    await store.updateInvoice("inv_iban", { state: "PAYING", payment: { draftId: e.data.draft.id }, payTo: { kind: "bank", bank: { iban: PAYEES[1].iban } } } as any);
-    assert.match((await start(e.data.draft.id)).data.error, /to the account the supplier gave/);
+    const e = await invoiceDraft([{ ...lines[0], invoiceId: "inv_iban", amount: "25" }]);
+    await store.updateInvoice("inv_iban", { payTo: { kind: "bank", bank: { iban: PAYEES[1].iban } } } as any);
+    assert.match((await start(e)).data.error, /to the account the supplier gave/);
     await store.updateInvoice("inv_iban", { payTo: { kind: "bank", bank: { iban: PAYEES[0].iban } } } as any);
-    assert.equal((await start(e.data.draft.id)).status, 201);
+    assert.equal((await start(e)).status, 201);
     // A run line recorded as sent for less than the invoice never marks it paid.
     const { syncInvoicePayment } = await import("../services/api/src/routes/business/state.js");
     await inv("inv_paying", "25.00");
@@ -728,12 +736,10 @@ try {
   await check("a run line that pays an invoice puts the invoice on its payout row, for the statement line", async () => {
     await reset();
     await store.addInvoice({ id: "inv_row", orgId: "org_co", direction: "incoming", linkTokenHash: "h_inv_row", state: "SUBMITTED", supplier: { name: "Bob GmbH", invoiceNumber: "RE-9" }, lines: [], currency: "EUR", total: "25.00", payTo: { kind: "bank", bank: { iban: PAYEES[0].iban } }, createdByMemberId: "m_pia", createdAt: now, updatedAt: now } as any);
-    const d = await call("POST", "/org_co/drafts", "u_pia", { source: { kind: "account", accountId: "acc_co" }, lines: [
+    const id = await invoiceDraft([
       { contactId: "c_bob", invoiceId: "inv_row", destination: { kind: "bank", bankAccountId: "c_bob_b", displayName: "Bob GmbH" }, asset: "EUR", amount: "25" },
       { contactId: "c_cara", destination: { kind: "bank", bankAccountId: "c_cara_b", displayName: "Cara Schmidt" }, asset: "EUR", amount: "5" },
-    ] });
-    const id = d.data.draft.id as string;
-    await store.updateInvoice("inv_row", { state: "PAYING", payment: { draftId: id } } as any);
+    ]);
     assert.equal((await run(id)).status, 201);
     const rows = await payouts();
     assert.deepEqual(Object.fromEntries(rows.map((p) => [p.recipientIban, p.invoiceId ?? null])), { [PAYEES[0].iban]: "inv_row", [PAYEES[1].iban]: null });
