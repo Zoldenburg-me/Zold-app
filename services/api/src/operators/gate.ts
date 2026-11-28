@@ -49,6 +49,8 @@ export function adminNotReady(): string | undefined {
   if (SECURITY.origins.includes(OPERATOR.adminOrigin)) return "ADMIN_ORIGIN must not be one of the app's WEBAUTHN_ORIGINS";
   // The host policy matches on the host alone, and an app page under the
   // admin host could ask for an operator passkey: neither may be shared.
+  const malformed = SECURITY.origins.find((o) => !hostOf(o));
+  if (malformed !== undefined) return `WEBAUTHN_ORIGINS entry is not an origin: ${malformed}`;
   const shared = SECURITY.origins.find((o) => {
     const h = hostOf(o);
     return h === OPERATOR.rpId || h.endsWith(`.${OPERATOR.rpId}`);
@@ -59,7 +61,7 @@ export function adminNotReady(): string | undefined {
 }
 
 const hostOf = (origin: string) => {
-  try { return new URL(origin).hostname; } catch { return ""; }
+  try { return new URL(origin).hostname.replace(/\.$/, ""); } catch { return ""; }
 };
 
 const lastReadAudit = new Map<string, number>();

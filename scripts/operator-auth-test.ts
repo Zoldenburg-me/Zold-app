@@ -199,6 +199,15 @@ await check("a hosted deployment refuses the dashboard until it has an https adm
   } finally {
     SECURITY.origins.splice(SECURITY.origins.indexOf("https://zold.example"), 1);
   }
+  for (const [why, origin] of [["a dotted app origin under the admin host", "https://app.admin.zold.example."], ["an app origin that is not a URL", "not an origin"]]) {
+    SECURITY.origins.push(origin);
+    try {
+      const r = await withSetting({ hardened: true, adminOrigin: HTTPS_ADMIN, rpId: "admin.zold.example" }, read);
+      assert.equal(r.body.code, "ADMIN_NOT_READY", why);
+    } finally {
+      SECURITY.origins.splice(SECURITY.origins.indexOf(origin), 1);
+    }
+  }
   assert.ok(passedAccess(await withSetting({ hardened: true, adminOrigin: HTTPS_ADMIN }, read)), "ready");
   const noJwt = await withSetting({ hardened: true, adminOrigin: HTTPS_ADMIN }, () =>
     req("GET", "/api/admin/users", undefined, { "cf-access-jwt-assertion": "" }));
