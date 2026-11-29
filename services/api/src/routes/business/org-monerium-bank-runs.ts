@@ -292,7 +292,8 @@ export function createOrgMoneriumBankRunRoutes(
     const lines = [];
     for (const p of plans) {
       const invoice = p.invoiceId ? await store.findInvoice(p.invoiceId) : undefined;
-      const reference = invoice && invoice.orgId === ctx.org.id
+      // Its number only on a payment of it: an invoice this run is paying.
+      const reference = invoice && invoice.orgId === ctx.org.id && invoice.state === "PAYING" && invoice.payment?.draftId === ok.draft.id
         ? paymentReference(invoice, ctx.org.name)
         : `${ctx.org.name} ${ok.draft.id.slice(0, 8)}`.slice(0, 140);
       const requestId = randomUUID();

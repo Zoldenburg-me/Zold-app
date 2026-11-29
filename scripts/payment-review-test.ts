@@ -464,9 +464,12 @@ await check("two lines may not pay the same invoice, on create or edit", async (
   assert.match(String(dup.data.error), /same invoice/);
   assert.equal(await count(), before, "no draft is created");
 
-  const ok = await call("POST", "/api/orgs/org_c/drafts", "u_payer", body([{ ...line("org_c"), invoiceId: "inv_a" }, { ...line("org_c"), invoiceId: "inv_b" }, line("org_c"), line("org_c")]));
+  // A draft only names an invoice through Pay on it, so the invoice ids are seeded.
+  const ok = await call("POST", "/api/orgs/org_c/drafts", "u_payer", body([line("org_c"), line("org_c"), line("org_c"), line("org_c")]));
   assert.equal(ok.status, 201, JSON.stringify(ok.data));
   const d = ok.data.draft.id as string;
+  const seeded = (await store.findDraft(d))!.lines;
+  await store.updateDraft(d, { lines: [{ ...seeded[0], invoiceId: "inv_a" }, { ...seeded[1], invoiceId: "inv_b" }, seeded[2], seeded[3]] });
   const lines = (await store.findDraft(d))!.lines;
   const edit = await call("PATCH", `/api/orgs/org_c/drafts/${d}`, "u_payer", { lines: [lines[0], { ...lines[1], invoiceId: "inv_a" }] });
   assert.equal(edit.status, 400, JSON.stringify(edit.data));

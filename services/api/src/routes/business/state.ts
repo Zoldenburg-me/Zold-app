@@ -177,10 +177,12 @@ export const syncInvoicePayment = async (invoice: Invoice): Promise<Invoice> => 
   });
 };
 
-export const releaseInvoicesOf = async (draftId: string) => {
+/** Back to SUBMITTED: every invoice this unsent run was paying, except the
+ *  ones it still names (`keep`, after an edit). */
+export const releaseInvoicesOf = async (draftId: string, keep: ReadonlySet<string> = new Set()) => {
   return store.tx(async () => {
     for (const inv of (await store.list("invoices"))) {
-      if (inv.state === "PAYING" && inv.payment?.draftId === draftId && !inv.payment.transferId) {
+      if (inv.state === "PAYING" && inv.payment?.draftId === draftId && !inv.payment.transferId && !keep.has(inv.id)) {
         await store.updateInvoiceFrom(inv.id, ["PAYING"], { state: "SUBMITTED", payment: { ...inv.payment, draftId: undefined } });
       }
     }
