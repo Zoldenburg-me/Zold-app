@@ -23,7 +23,11 @@
  *   the guardian confirms and executes on chain and pays that gas itself.
  *   It lists Base but NOT Base Sepolia.
  * - The admin dashboard: eth_signTypedData_v4, and the API relays. Works on
- *   every chain the module is on; the guardian account needs no ETH.
+ *   every chain the module is on; the guardian account needs no ETH. A Safe
+ *   guardian (mainnet's is a 1-of-3 Safe) signs here too: one owner signs
+ *   the Safe's SafeMessage over the module's digest, the API asks the Safe's
+ *   isValidSignature, and the module asks it again (EIP-1271). This is the
+ *   path where the console's checks hold; Safe Cover bypasses them.
  * Either way the request only moves when the CHAIN shows the recovery
  * (`syncFromChain` in the router), never on the operator's say-so.
  *
@@ -40,6 +44,7 @@ import { CANDIDE, recoveryGuardianSetupTransactions } from "../wallet/candide.js
 import { candideRpc } from "../wallet/candide.js";
 import { CHAIN_ID, HARNESS } from "../config.js";
 import { relayReader, relayWallet } from "./recovered-passkey.js";
+import { EIP1271_MAGIC } from "../wallet/signature-check.js";
 
 export class ZoldenburgRecoveryError extends Error {
   constructor(message: string, readonly status = 409, readonly code?: string) {
@@ -150,29 +155,82 @@ export function typedDataForWallet(td: RecoveryTypedData) {
 
 export const recoveryDigest = (td: RecoveryTypedData): Hex => hashTypedData(td as any);
 
-/** The guardian's signature must recover to the guardian, over exactly this
- *  digest. A contract-wallet guardian (ERC-1271) is not supported here. */
+/** A guardian that is a key, or a Safe whose owners sign for it (EIP-1271). */
+export type GuardianSigner = { kind: "key" } | { kind: "safe"; owners: `0x${string}`[]; threshold: number };
+
+/**
+ * What a Safe guardian's owner signs: Safe's own SafeMessage over the digest,
+ * in the guardian Safe's domain. Safe's fallback handler answers
+ * isValidSignature(digest, sig) by checking exactly this, and the module asks
+ * that question (OpenZeppelin SignatureChecker). The device shows the digest
+ * as the message bytes; the console prints the same digest to compare.
+ */
+export function safeMessageForWallet(guardianSafe: `0x${string}`, digest: Hex, chainId = CHAIN_ID) {
+  return {
+    domain: { chainId, verifyingContract: getAddress(guardianSafe) },
+    types: {
+      EIP712Domain: [
+        { name: "chainId", type: "uint256" },
+        { name: "verifyingContract", type: "address" },
+      ],
+      SafeMessage: [{ name: "message", type: "bytes" }],
+    },
+    primaryType: "SafeMessage" as const,
+    message: { message: digest },
+  };
+}
+
+/** The typed data the operator's wallet signs for `digest`, and the accounts
+ *  that may sign it: the guardian itself, or one owner of the guardian Safe. */
+export async function guardianSigningRequest(guardian: `0x${string}`, digest: Hex, forKey: unknown) {
+  const signer = await zoldenburgChain.guardianSigner(guardian);
+  if (signer.kind === "key") return { signerKind: "key" as const, signers: [guardian], typedData: forKey };
+  return { signerKind: "safe" as const, signers: signer.owners, typedData: safeMessageForWallet(guardian, digest) };
+}
+
+/** The guardian's signature over exactly this digest: one that recovers to
+ *  the guardian key, or one the guardian Safe accepts as its own (one owner's
+ *  signature over the SafeMessage, the Safe being 1-of-n). */
 export async function assertGuardianSignature(digest: Hex, signature: string, guardian: `0x${string}`): Promise<Hex> {
   if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) {
     throw new ZoldenburgRecoveryError("signature must be a 65-byte hex string from eth_signTypedData_v4", 400, "BAD_SIGNATURE");
   }
   // Some signers (QR flows among them) return v as 0/1. viem recovers either
-  // way, but the module's ECDSA check wants 27/28 — normalise before relaying
-  // so a signature that passes here cannot revert there.
+  // way, but the module's ECDSA check wants 27/28, and a Safe reads v 0/1 as
+  // a contract or pre-approved signature: normalise before relaying so a
+  // signature that passes here cannot revert there.
   const v = parseInt(signature.slice(130, 132), 16);
   if (v === 0 || v === 1) signature = `${signature.slice(0, 130)}${(v + 27).toString(16)}`;
   else if (v !== 27 && v !== 28) {
     throw new ZoldenburgRecoveryError(`unexpected signature v=${v}`, 400, "BAD_SIGNATURE");
   }
-  let signer: `0x${string}`;
+  const signer = await zoldenburgChain.guardianSigner(guardian);
+  if (signer.kind === "safe") {
+    if (signer.threshold !== 1) {
+      throw new ZoldenburgRecoveryError(
+        `the guardian Safe ${guardian} needs ${signer.threshold} owner signatures; /admin collects one, so sign in Safe{Wallet}`,
+        409,
+        "GUARDIAN_THRESHOLD",
+      );
+    }
+    if (!(await zoldenburgChain.safeAccepts(guardian, digest, signature as Hex))) {
+      throw new ZoldenburgRecoveryError(
+        `the guardian Safe ${guardian} does not accept this signature — sign the SafeMessage with one of its owners (${signer.owners.join(", ")})`,
+        400,
+        "WRONG_SIGNER",
+      );
+    }
+    return signature as Hex;
+  }
+  let recovered: `0x${string}`;
   try {
-    signer = await recoverAddress({ hash: digest, signature: signature as Hex });
+    recovered = await recoverAddress({ hash: digest, signature: signature as Hex });
   } catch {
     throw new ZoldenburgRecoveryError("the signature does not recover to any address", 400, "BAD_SIGNATURE");
   }
-  if (signer.toLowerCase() !== guardian.toLowerCase()) {
+  if (recovered.toLowerCase() !== guardian.toLowerCase()) {
     throw new ZoldenburgRecoveryError(
-      `the signature is from ${signer}, not the Zoldenburg guardian ${guardian} — sign with the guardian account`,
+      `the signature is from ${recovered}, not the Zoldenburg guardian ${guardian} — sign with the guardian account`,
       400,
       "WRONG_SIGNER",
     );
@@ -209,11 +267,46 @@ export function guardianCheckForWallet(td: ReturnType<typeof guardianCheckTypedD
   };
 }
 
+const GUARDIAN_SAFE_ABI = [
+  { type: "function", name: "getOwners", stateMutability: "view", inputs: [], outputs: [{ type: "address[]" }] },
+  { type: "function", name: "getThreshold", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+  {
+    type: "function",
+    name: "isValidSignature",
+    stateMutability: "view",
+    inputs: [{ type: "bytes32" }, { type: "bytes" }],
+    outputs: [{ type: "bytes4" }],
+  },
+] as const;
+
 // ---------------------------------------------------------------------------
 // chain access — one object so a test can substitute it; under the harness
 // (hardhat, no recovery module) it answers without a chain.
 
 export const zoldenburgChain = {
+  /** A key, or a Safe with its owners and threshold. Under the harness a key. */
+  async guardianSigner(guardian: `0x${string}`): Promise<GuardianSigner> {
+    if (HARNESS.enabled) return { kind: "key" };
+    const reader = relayReader();
+    const code = await reader.getCode({ address: guardian });
+    if (!code || code === "0x") return { kind: "key" };
+    const [owners, threshold] = await Promise.all([
+      reader.readContract({ address: guardian, abi: GUARDIAN_SAFE_ABI, functionName: "getOwners" }),
+      reader.readContract({ address: guardian, abi: GUARDIAN_SAFE_ABI, functionName: "getThreshold" }),
+    ]);
+    return { kind: "safe", owners: [...owners], threshold: Number(threshold) };
+  },
+  /** The guardian Safe's own answer to isValidSignature(digest, signature). */
+  async safeAccepts(guardian: `0x${string}`, digest: Hex, signature: Hex): Promise<boolean> {
+    if (HARNESS.enabled) return false;
+    try {
+      const magic = await relayReader().readContract({ address: guardian, abi: GUARDIAN_SAFE_ABI, functionName: "isValidSignature", args: [digest, signature] });
+      return magic.toLowerCase() === EIP1271_MAGIC;
+    } catch {
+      // Safe's handler reverts on a bad signature rather than answering.
+      return false;
+    }
+  },
   /** The module's recovery nonce for this Safe. */
   async nonce(moduleAddress: `0x${string}`, safeAddress: `0x${string}`): Promise<bigint> {
     if (HARNESS.enabled) return 0n;

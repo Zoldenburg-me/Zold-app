@@ -67,6 +67,9 @@ export interface User {
     enrolledAt?: string;
     lastCheck?: { at: string; outcome: "waiting" | "mismatch" | "unreadable"; reason: string };
   };
+  /** The last recovery seen pending on chain with no request behind it,
+   *  and when its owner was mailed (recovery/owner-alerts.ts). */
+  untrackedRecoveryAlert?: { executeAfter: number; sentAt: string };
   /**
    * Passkey Safe state. The passkey is the only owner (threshold 1).
    */
@@ -1127,6 +1130,9 @@ export interface RecoveryRequest {
     };
     /** The EIP-712 digest the guardian signed, as the module computed it. */
     recoveryHash?: `0x${string}`;
+    /** The chain showed this recovery without /admin relaying it (Safe
+     *  Cover, by hand): the console's checks were not enforced on it. */
+    signedOutsideConsole?: boolean;
     executeTxHash?: `0x${string}`;
     executedAt?: string;
     gracePeriodSeconds?: number;

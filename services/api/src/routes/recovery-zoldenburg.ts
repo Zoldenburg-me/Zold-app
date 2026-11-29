@@ -40,6 +40,7 @@ import {
   assertGuardianSignature,
   assertZoldenburgRecoveryEnabled,
   guardianCheckForWallet,
+  guardianSigningRequest,
   guardianCheckTypedData,
   recoveryDigest,
   recoveryTypedData,
@@ -264,8 +265,16 @@ export async function syncZoldenburgFromChain(request: RecoveryRequest, now = ne
       const moved = await store.updateRecoveryRequestFrom(request.id, ["REVIEW_PENDING", "RELAYING"], {
         status: "GRACE_PERIOD",
         relaying: undefined,
-        factors: { ...request.factors, kyc: "passed", manualReview: "passed" },
-        zoldenburg: { ...(await zoldenburgNow(request.id)), executedAt: z.executedAt ?? now.toISOString(), finalizeAfter: executeAfter.toISOString() },
+        // A relay from /admin that outlived its timeout passed the console's
+        // checks. Anything else was signed outside it (Safe Cover, by hand):
+        // no review was recorded here, so the factors stay and the row says so.
+        ...(request.relaying ? { factors: { ...request.factors, kyc: "passed" as const, manualReview: "passed" as const } } : {}),
+        zoldenburg: {
+          ...(await zoldenburgNow(request.id)),
+          executedAt: z.executedAt ?? now.toISOString(),
+          finalizeAfter: executeAfter.toISOString(),
+          ...(request.relaying ? {} : { signedOutsideConsole: true }),
+        },
       });
       return moved ?? (await store.findRecoveryRequest(request.id)) ?? request;
     }
@@ -910,6 +919,7 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
       ...publicRecoveryRequest(r),
       reviewedBy: r.reviewedBy,
       reviewReason: r.reviewReason,
+      signedOutsideConsole: Boolean(z?.signedOutsideConsole),
       // What the operator checks the caller against. Monerium verified the
       // identity; Zold holds the result, not the documents.
       account: user
@@ -965,7 +975,10 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
    */
   const refusalFor = async (r: RecoveryRequest): Promise<{ error: string; code: string } | null> => {
     const user = await store.findUser(r.userId);
-    if (!user || !zoldenburgArmed(user)) {
+    if (!user?.passkeySafe || r.safeAddress.toLowerCase() !== user.passkeySafe.address.toLowerCase()) {
+      return { error: "this request names a Safe that is not the account's own Safe, so Zoldenburg may not sign for it", code: "WRONG_SAFE" };
+    }
+    if (!zoldenburgArmed(user)) {
       return {
         error: "this account never finished Zoldenburg enrolment (the 1 € from their bank), so Zoldenburg may not sign for it",
         code: "NOT_ARMED",
@@ -1037,7 +1050,8 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
       if (!requireOperator(req, res)) return;
       const guardian = assertZoldenburgRecoveryEnabled();
       const td = guardianCheckTypedData(new Date().toISOString());
-      res.json({ guardianAddress: guardian, typedData: guardianCheckForWallet(td) });
+      const signing = await guardianSigningRequest(guardian, hashTypedData(td as any), guardianCheckForWallet(td));
+      res.json({ guardianAddress: guardian, issuedAt: td.message.issuedAt, ...signing });
     }),
   );
 
@@ -1095,7 +1109,7 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
         return res.status(409).json({ error: `this Safe's guardian is ${r.guardianAddress}, not the configured ${guardian}`, code: "GUARDIAN_CHANGED" });
       }
       const { td, digest } = await typedDataFor(r);
-      res.json({ guardianAddress: guardian, digest, typedData: typedDataForWallet(td) });
+      res.json({ guardianAddress: guardian, digest, ...(await guardianSigningRequest(guardian, digest, typedDataForWallet(td))) });
     }),
   );
 
@@ -1207,7 +1221,12 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
       let updated = await syncZoldenburgFromChain(r);
       if (updated.status === "GRACE_PERIOD" && r.status === "REVIEW_PENDING") {
         const note = typeof req.body?.reviewNote === "string" ? req.body.reviewNote.trim().slice(0, 500) : "";
-        updated = await store.updateRecoveryRequest(r.id, { reviewedBy: operatorLabel(req), ...(note ? { reviewReason: note } : {}) });
+        // Every check passed above, so the operator's word is recorded as a review.
+        updated = await store.updateRecoveryRequest(r.id, {
+          reviewedBy: operatorLabel(req),
+          ...(note ? { reviewReason: note } : {}),
+          factors: { ...updated.factors, kyc: "passed", manualReview: "passed" },
+        });
       }
       res.json(await adminView(updated));
     }),

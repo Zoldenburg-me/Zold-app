@@ -21,8 +21,8 @@
  *     guardian, a pending recovery, the guardian already on chain or no
  *     longer offered end the op unsigned and unrelayed; a failed read
  *     refuses that signature only;
- *   - an unarmed guardian cannot be made to sign: /admin/recoveries refuses
- *     a request naming the company's Safe (NOT_ARMED).
+ *   - the guardian cannot be made to sign for the company: /admin/recoveries
+ *     refuses a request naming a Safe that is not the member's own (WRONG_SAFE).
  *
  * Offline: the module read, the Safe's owners and threshold, the prepared
  * operation and the relay are fakes; passkeys are software keys.
@@ -406,7 +406,7 @@ try {
     modules[SAFE2.toLowerCase()] = fresh();
   });
 
-  await check("the unarmed guardian cannot be made to sign: /admin/recoveries refuses the company's Safe", async () => {
+  await check("the guardian cannot be made to sign for the company: /admin/recoveries refuses the company's Safe", async () => {
     await store.addRecoveryRequest({
       id: "rr_org", userId: "u_anna", safeAddress: SAFE, mode: "zoldenburg", status: "REVIEW_PENDING",
       requestedAt: now, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), recoveryDelayHours: 72,
@@ -415,7 +415,7 @@ try {
     } as any);
     const r = await call("POST", "/admin/recoveries/rr_org/sign-request", "", {}, { "x-operator": "1" });
     assert.equal(r.status, 409, JSON.stringify(r.data));
-    assert.equal(r.data.code, "NOT_ARMED");
+    assert.equal(r.data.code, "WRONG_SAFE");
     assert.equal(r.data.typedData, undefined, "nothing to sign is handed out");
   });
 } finally {

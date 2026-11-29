@@ -200,7 +200,10 @@ Say this plainly rather than letting the surface imply otherwise:
   arrived through one.
 - **No Zoldenburg recovery has run on chain**: no guardian added, no relayed
   signature, no finalisation, and Safe Cover has not been used against a Zold
-  Safe. `recovery:test` runs the flow under the harness only. Adding
+  Safe. `recovery:test` runs the flow under the harness only. /admin signing
+  for the mainnet guardian Safe (SafeMessage, EIP-1271) is tested against a
+  fake Safe only: no real Safe's `isValidSignature`, and not the deployed
+  0.0.1 module's check, has answered one. Adding
   Zoldenburg to a company's Safe through the queue has never run on chain
   either; `org-recovery:test` plays the module, the queue and the relay.
 - **One real 1 € enrolment has been paid, and whether it armed the account
