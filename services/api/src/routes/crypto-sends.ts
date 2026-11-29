@@ -115,7 +115,7 @@ async function recipient(
 export async function pageAddressTakes(address: `0x${string}`, name?: string, now = Date.now()): Promise<`0x${string}`[] | undefined> {
   const a = address.toLowerCase();
   const isSafeOf = (u: User) => [u.address, u.passkeySafe?.address].some((x) => x?.toLowerCase() === a);
-  const owner = (await store.list("users")).find((u) => u.paymentPage?.depositAddress?.toLowerCase() === a);
+  const owner = await store.findUserByDepositAddress(a);
   if (owner) {
     // A page without forwarding uses the Safe itself, which takes anything.
     if (isSafeOf(owner)) return undefined;
@@ -126,7 +126,7 @@ export async function pageAddressTakes(address: `0x${string}`, name?: string, no
     return (page.supportedTokens ?? []).filter((t) => t.chainId === CHAIN_ID).map((t) => t.address);
   }
   const ours = ENS_GATEWAY.enabled && !!name && name.endsWith(`.${ENS_GATEWAY.parent}`);
-  if (ours && !(await store.list("users")).some(isSafeOf)) return [];
+  if (ours && !(await store.findUserBySafeAddress(a))) return [];
   return undefined;
 }
 
