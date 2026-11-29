@@ -58,7 +58,11 @@ const publicOperator = (o: Operator) => ({
   id: o.id,
   name: o.name,
   email: o.email,
-  passkeys: usable(o).map((c) => ({ label: c.label, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt })),
+  // Every passkey, so one for another admin host can be seen and removed.
+  passkeys: o.credentials.map((c) => ({
+    credentialId: c.credentialId, label: c.label, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt,
+    rpId: c.rpId ?? SECURITY.rpId, usable: (c.rpId ?? SECURITY.rpId) === OPERATOR.rpId,
+  })),
 });
 
 export function createOperatorAuthRouter() {
@@ -216,6 +220,29 @@ export function createOperatorAuthRouter() {
       };
       await store.addOperatorCredential(operator.id, credential);
       await store.audit(auditEntry("operator.passkey_added", { operator: `operator:${operator.id}`, operatorName: operator.name, passkey: credential.label }));
+      res.json({ operator: publicOperator((await store.findOperator(operator.id))!) });
+    });
+  });
+
+  /** Removing a passkey is a change: the gate has already checked a fresh
+   *  approval. The last one that signs in on this host stays. */
+  router.post("/admin/auth/passkeys/remove", async (req, res) => {
+    return store.tx(async () => {
+      const who = operatorOf(req);
+      const found = who ? (await store.findOperator(who.id)) : undefined;
+      if (!found) return res.status(401).json({ error: "operator sign-in required", code: "OPERATOR_SIGN_IN" });
+      await store.lockKey(`operator:${found.email.trim().toLowerCase()}`);
+      const operator = (await store.findOperator(found.id))!;
+      const id = req.body?.credentialId;
+      const credential = typeof id === "string" ? operator.credentials.find((c) => c.credentialId === id) : undefined;
+      if (!credential) return res.status(404).json({ error: "that passkey is not one of yours", code: "PASSKEY_UNKNOWN" });
+      const live = usable(operator);
+      if (live.length === 1 && live[0].credentialId === credential.credentialId) {
+        return res.status(409).json({ error: "this is your only passkey for this admin host: add another before removing it", code: "LAST_PASSKEY" });
+      }
+      // Audit first: the JSON store's tx does not roll back, so a failed audit must remove nothing.
+      await store.audit(auditEntry("operator.passkey_removed", { operator: `operator:${operator.id}`, operatorName: operator.name, passkey: credential.label }));
+      await store.removeOperatorCredential(operator.id, credential.credentialId);
       res.json({ operator: publicOperator((await store.findOperator(operator.id))!) });
     });
   });

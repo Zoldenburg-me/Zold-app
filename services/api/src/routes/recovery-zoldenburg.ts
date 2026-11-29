@@ -791,24 +791,37 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
       if (!owner) return res.status(400).json({ error: "could not read the new passkey's public key" });
       // The new passkey becomes the ONLY owner.
       const newOwners: `0x${string}`[] = [passkeyAccountAddress(owner)];
-      const updated = await store.updateRecoveryRequest(request.id, {
-        status: "REVIEW_PENDING",
-        // The review and the 1 € check get the full wait from here.
-        expiresAt: new Date(Date.now() + RECOVERY.requestTtlHours * 3600_000).toISOString(),
-        zoldenburg: {
-          ...request.zoldenburg,
-          newPasskey: {
-            credentialId,
-            publicKey: reg.key,
-            signCount: reg.signCount,
-            rpId: SECURITY.rpId,
-            attestation,
-            createdAt: new Date().toISOString(),
+      // Canceled, rejected or expired since the read above: record nothing.
+      // Read and written in one transaction under the user lock, as the
+      // Candide submit, so a cancel that landed in between stays canceled.
+      const written = await store.tx(async () => {
+        await store.lockUser(request.userId);
+        const current = await store.findRecoveryRequest(request.id);
+        if (current?.status !== "PASSKEY_PENDING") return { current };
+        return { updated: await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], {
+          status: "REVIEW_PENDING",
+          // The review and the 1 € check get the full wait from here.
+          expiresAt: new Date(Date.now() + RECOVERY.requestTtlHours * 3600_000).toISOString(),
+          zoldenburg: {
+            ...current.zoldenburg,
+            newPasskey: {
+              credentialId,
+              publicKey: reg.key,
+              signCount: reg.signCount,
+              rpId: SECURITY.rpId,
+              attestation,
+              createdAt: new Date().toISOString(),
+            },
+            newOwners,
+            newThreshold: 1,
           },
-          newOwners,
-          newThreshold: 1,
-        },
+        }) };
       });
+      if (!written.updated) {
+        const current = written.current;
+        return res.status(409).json({ ...(current ? starterRecoveryRequest(current) : {}), error: `recovery is ${current?.status ?? "gone"}` });
+      }
+      const updated = written.updated;
       console.log(`RECOVERY: ${request.id} (${updated.zoldenburg?.reference}) awaiting operator review for ${user.id}`);
       res.json(await askView(updated));
     }),

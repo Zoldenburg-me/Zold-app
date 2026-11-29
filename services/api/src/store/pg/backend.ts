@@ -55,6 +55,8 @@ import {
   reviewRefundTx,
   sessionDead,
   moneriumTokensPatch,
+  deleteUserRefusal,
+  erasedMember,
   announceOutbox,
   newOutboxRow,
   outboxDraftsFor,
@@ -905,6 +907,37 @@ export function createPgStore(database: Database): StoreBackend {
         }
         return epoch;
       }),
+    // User row first, as in addSession; then each org's row before its
+    // members, as in updateMemberChecked.
+    deleteUser: (userId, at = new Date().toISOString()) =>
+      tx(async (t) => {
+        if (!(await locked<User>(t, TABLE.users, userId))) return { ok: false as const, code: "NOT_FOUND" as const };
+        const own = await rows<Member>(t, TABLE.members, "user_id = $1", [userId]);
+        const orgIds = [...new Set(own.map((m) => m.orgId))].sort();
+        const members: Member[] = [];
+        const personal: string[] = [];
+        for (const orgId of orgIds) {
+          if ((await locked<Organisation>(t, TABLE.organisations, orgId))?.type === "personal") personal.push(orgId);
+          members.push(...(await rows<Member>(t, TABLE.members, "org_id = $1", [orgId], "FOR UPDATE")));
+        }
+        const refusal = deleteUserRefusal({
+          transfers: await rows<Transfer>(t, TABLE.transfers, "user_id = $1", [userId], "FOR UPDATE"),
+          cryptoSends: await rows<CryptoSend>(t, TABLE.cryptoSends, "user_id = $1", [userId], "FOR UPDATE"),
+          recoveries: await rows<RecoveryRequest>(t, TABLE.recoveryRequests, "user_id = $1", [userId], "FOR UPDATE"),
+          members,
+        }, userId);
+        if (refusal) return refusal;
+        for (const m of members.filter((x) => x.userId === userId)) await save(t, TABLE.members, Object.assign(m, erasedMember(at)));
+        await t.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+        await t.query("DELETE FROM payment_handles WHERE owner_kind = 'user' AND owner_id = $1", [userId]);
+        await t.query("DELETE FROM contacts WHERE org_id = ANY($1::text[])", [personal]);
+        await t.query("DELETE FROM imported_wallets WHERE org_id = ANY($1::text[])", [personal]);
+        // Personal requests only, as paymentRequestsForUser: a company link's userId is its maker.
+        await t.query("DELETE FROM payment_requests WHERE user_id = $1 AND doc->>'accountId' IS NULL", [userId]);
+        await t.query("DELETE FROM recovery_requests WHERE user_id = $1", [userId]);
+        await t.query("DELETE FROM users WHERE id = $1", [userId]);
+        return { ok: true as const };
+      }),
     // Periodic (server.ts), not part of addSession: a prune there would scan
     // and lock the whole table on every login.
     pruneSessions: () => tx((t) => prune<Session>(t, TABLE.sessions, "TRUE", [], (x) => sessionDead(x, DAY_MS))),
@@ -955,6 +988,15 @@ export function createPgStore(database: Database): StoreBackend {
           throw new Error("that passkey is already registered");
         }
         o.credentials = [...o.credentials, credential];
+        await save(t, TABLE.operators, o);
+        await syncOperatorCredentials(t, o);
+        return o;
+      }),
+    removeOperatorCredential: (operatorId, credentialId) =>
+      tx(async (t) => {
+        const o = await locked<Operator>(t, TABLE.operators, operatorId);
+        if (!o || !o.credentials.some((c) => c.credentialId === credentialId)) throw new Error(`unknown operator credential ${credentialId}`);
+        o.credentials = o.credentials.filter((c) => c.credentialId !== credentialId);
         await save(t, TABLE.operators, o);
         await syncOperatorCredentials(t, o);
         return o;
