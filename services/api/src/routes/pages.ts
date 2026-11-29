@@ -100,8 +100,17 @@ export function createPageRouter() {
   if (websiteElsewhere) {
     // One copy of each website page, on the website's host. This host's root is the app.
     router.get("/", (_req, res) => res.redirect(302, "/app"));
-    router.get(WEBSITE_PAGE, (req, res) => {
-      const p = req.path.toLowerCase().replace(/\/$/, "").replace(/\.html$/, "");
+    // Tested on the decoded path: express.static decodes /%70rivacy.html and would serve the copy.
+    router.use((req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") return next();
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(req.path);
+      } catch {
+        return next();
+      }
+      if (!WEBSITE_PAGE.test(decoded)) return next();
+      const p = decoded.toLowerCase().replace(/\/$/, "").replace(/\.html$/, "");
       const query = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
       // /compare picks a comparison, as on the website: temporary.
       if (p === "/compare") return res.redirect(302, `${WEBSITE_URL}/compare/qonto${query}`);
