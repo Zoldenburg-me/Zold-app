@@ -346,6 +346,24 @@ await check("a service period is corrected as a period; one that ends before it 
   assert.equal(oneDay.data.invoice.issued.supplyPeriod, undefined);
 });
 
+await check("a service date that is not a day is refused, on a correction and a new invoice", async () => {
+  const r = await call("POST", "/api/orgs/org_de/invoicing/issue", "u_owner", reverseCharge);
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  for (const supplyDate of ["next week", "2026-02-30"]) {
+    const bad = await correct(r.data.invoice.id, "u_owner", { acceptWarnings: true, supplyDate });
+    assert.equal(bad.status, 422, JSON.stringify(bad.data));
+    assert.ok(bad.data.errors.some((e: any) => e.field === "supplyDate"), JSON.stringify(bad.data));
+  }
+  assert.equal((await store.findInvoice(r.data.invoice.id))!.state, "SUBMITTED");
+  const fresh = await call("POST", "/api/orgs/org_de/invoicing/issue", "u_owner", { ...reverseCharge, supplyDate: "15.10.2026" });
+  assert.equal(fresh.status, 422, JSON.stringify(fresh.data));
+});
+
+await check("the editor keeps a correction's exemption reason even when it is no longer offered", () => {
+  const src = readFileSync(path.join(import.meta.dirname, "../services/api/public/business/invoice.js"), "utf8");
+  assert.match(src, /v\.kind === "exempt" && !invoiceDraft\._correcting && !reasons\.some/);
+});
+
 await check("a reversed period is refused where no tax rules are encoded too (GENERIC)", async () => {
   const { checkCompliance } = await import("../services/api/src/domain/invoicing.js");
   const { jurisdictionFor } = await import("../services/api/src/domain/jurisdictions.js");

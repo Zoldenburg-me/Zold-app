@@ -168,8 +168,9 @@ RENDER["invoice-new"] = async () => {
   ];
   // A reason not offered here (an older draft, or the small-business default
   // outside the EU) is dropped, never swapped: the issuer picks the tax claim,
-  // and an exempt invoice without a reason is refused.
-  if (v.kind === "exempt" && !reasons.some((x) => x.id === v.reason)) v.reason = "";
+  // and an exempt invoice without a reason is refused. A correction keeps the
+  // original's reason whatever is offered now (issue-outgoing.ts).
+  if (v.kind === "exempt" && !invoiceDraft._correcting && !reasons.some((x) => x.id === v.reason)) v.reason = "";
   const r = invoiceDraft.recipient || {};
   const missing = [
     !(d.issuer.addressLine && d.issuer.city && d.issuer.country) ? "your address" : "",
