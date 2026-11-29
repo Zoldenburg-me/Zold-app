@@ -256,6 +256,18 @@ const SCENARIOS: Record<string, Scenario> = {
       absent: ["monerium.redeem.placed"], error: /refused Zold's access .* so no payment was sent/,
     },
   },
+  // A token grant that fails (5xx) also fails before POST /orders: no order
+  // exists, so the fee comes back, never review.
+  "sepa Monerium token grant fails before the order": {
+    kind: "sepa",
+    noCrash: true,
+    moneriumTokenStatus: 503,
+    crashOn: () => false,
+    expect: {
+      state: "REFUNDED", refunded: true, sends: [], refundEur: 0.99, orderCalls: 0,
+      absent: ["monerium.redeem.placed"], error: /could not get access to your Monerium account/,
+    },
+  },
   // The refusal is in memory only when the process dies: the restart cannot
   // tell it from a sent order, so review, and never a refund.
   "sepa Monerium access refused, FAILED write fails": {

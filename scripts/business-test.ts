@@ -43,7 +43,7 @@ import {
   InvoiceError,
 } from "../services/api/src/domain/invoices.js";
 import { applyRules, resolveAccountCode } from "../services/api/src/domain/coa.js";
-import { computeCostBasis, positions, toCsv } from "../services/api/src/domain/ledger.js";
+import { computeCostBasis, monthlyBalances, positions, realisedByMonth, toCsv } from "../services/api/src/domain/ledger.js";
 import type {
   AccountRule,
   Contact,
@@ -674,6 +674,36 @@ check("CSV quoting survives commas, quotes and newlines", () => {
   assert.match(csv, /"x,y"/);
   assert.match(csv, /"say ""hi"""/);
   assert.match(csv, /"line1\nline2"/);
+});
+
+check("the monthly balance is exact, in the org's months, and runs to the current month", () => {
+  const row = (id: string, direction: "in" | "out", amount: string, at: string, fiatValue?: string) =>
+    ({ id, orgId: "o", source: { kind: "account", accountId: "acc" }, direction, asset: "EURe", amount, at, ...(fiatValue ? { fiatValue } : {}) }) as any;
+  const rows = monthlyBalances([
+    row("a", "in", "0.1", "2026-09-10T10:00:00Z", "0.1"),
+    row("b", "in", "0.2", "2026-09-11T10:00:00Z", "0.2"),
+    // 1 November in Berlin, 31 October in UTC.
+    row("c", "out", "1", "2026-10-31T23:30:00Z"),
+  ], { timeZone: "Europe/Berlin", now: "2026-12-05T12:00:00Z" });
+  assert.deepEqual(rows.map((r) => r.month), ["2026-09", "2026-10", "2026-11", "2026-12"], "quiet months up to now carry the balance");
+  assert.equal(rows[0].closingQuantity, 0.3, "0.1 + 0.2 is 0.3, not 0.30000000000000004");
+  assert.equal(rows[0].closingValue, 0.3);
+  assert.equal(rows[1].outQuantity, 0, "the late-October UTC row is November in Berlin");
+  assert.equal(rows[2].outQuantity, 1);
+  assert.equal(rows[3].closingQuantity, -0.7);
+  assert.equal(toCsv([{ closingQuantity: -0.7 }]).split("\r\n")[1], "-0.7", "a negative number exports as a number, not text");
+});
+
+check("realised gains fall in the org's month, losses counted apart", () => {
+  const d = (entryId: string, at: string, realisedCents?: number) => ({ entryId, key: "EURe", asset: "EURe", at, quantity: "1", realisedCents }) as any;
+  const months = realisedByMonth([
+    d("x", "2026-10-31T23:30:00Z", 500),
+    d("y", "2026-11-02T10:00:00Z", -200),
+    d("z", "2026-11-03T10:00:00Z"),
+  ], "Europe/Berlin");
+  assert.equal(months.length, 1, "midnight in Berlin moves the first disposal into November");
+  assert.deepEqual({ ...months[0], disposals: undefined }, { month: "2026-11", realisedCents: 300, gainsCents: 500, lossesCents: 200, measured: 2, unmeasured: 1, disposals: undefined });
+  assert.deepEqual(realisedByMonth([d("u", "2026-11-03T10:00:00Z")], "UTC")[0].realisedCents, undefined, "an unmeasured month has no gain, not zero");
 });
 
 console.log(`\n${passed} checks passed${process.exitCode ? " (with failures above)" : ""}\n`);

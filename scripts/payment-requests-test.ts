@@ -168,6 +168,8 @@ let q25: import("../services/api/src/payment-requests.js").CryptoQuote;
   check("a tenth of the amount is not this payment at all", pr.matchDepositToRequests(dep(q25.amountUsdc * 0.1), [rA]) === undefined);
   check("a quote issued after the money arrived cannot be what the payer saw",
     pr.matchDepositToRequests(dep(q25.amountUsdc, new Date(now.getTime() - 60 * 60_000).toISOString()), [rA]) === undefined);
+  check("with no receipt, the block's time decides, not when the poller saw it",
+    pr.matchDepositToRequests({ ...dep(q25.amountUsdc, later(120)), arrivedAt: new Date(now.getTime() - 60 * 60_000).toISOString() }, [rA]) === undefined);
   const q26 = pr.quoteCrypto(26, mid, [], now);
   const rB = mkReq({ amountEur: 26, cryptoQuotes: [q26] });
   check("between two open requests the closest quoted amount wins",

@@ -1060,12 +1060,12 @@ export function createPgStore(database: Database): StoreBackend {
         if (!(await releaseUnderCapLock(t, holdId))) throw new Error(`no cap hold ${holdId} — the send was not reserved`);
         await insert(t, TABLE.cryptoSends, row);
       }),
-    claimCryptoSend: async (id) =>
+    claimCryptoSend: async (id, userOpHash) =>
       (await change<CryptoSend, boolean>(TABLE.cryptoSends, id, null, (s) => {
         // Past its deadline the link it pays may already read it as never sent.
         if (s.state !== "CREATED" || s.authorizedAt || Date.now() / 1000 > s.deadline) return null;
         const now = new Date().toISOString();
-        Object.assign(s, { state: "SUBMITTED", authorizedAt: now, updatedAt: now });
+        Object.assign(s, { state: "SUBMITTED", authorizedAt: now, updatedAt: now, ...(userOpHash ? { userOpHash } : {}) });
         return true;
       })) ?? false,
     updateCryptoSend: (id, patch) => patchRow<CryptoSend>(TABLE.cryptoSends, id, "crypto send", patch, true),

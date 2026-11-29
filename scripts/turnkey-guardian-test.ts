@@ -473,6 +473,7 @@ const requireUserSession = async (req: express.Request, res: express.Response, u
   return false;
 };
 const app = express();
+app.set("trust proxy", "loopback"); // so a test can name the source with X-Forwarded-For
 app.use(express.json());
 app.use("/api", createTurnkeyGuardianRouter({ requireUserSession, client: () => stub, enabled: () => switchOn, jwks, otpTokens, safeOps }));
 app.use("/api", createZoldenburgRecoveryRouter({ requireUserSession }));
@@ -931,6 +932,18 @@ try {
     assert.deepEqual(v.body, { verificationToken: "tok-mira" });
     assert.deepEqual(calls.map((c) => c.op), ["otp", "verify"]);
     assert.equal(calls[0].arg, "mira@example.com");
+    // A second code to the same inbox from the same source within the minute is refused.
+    const again = await call("POST", "/email/code", { email: "mira@example.com" });
+    assert.equal(again.status, 429, JSON.stringify(again.body));
+    assert.equal(calls.filter((c) => c.op === "otp").length, 1, "Turnkey was not asked again");
+    // Another source still gets its code: a stranger asking cannot lock the owner out.
+    const owner = await fetch(`${base}/email/code`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.7" },
+      body: JSON.stringify({ email: "mira@example.com" }),
+    });
+    assert.equal(owner.status, 200, await owner.text());
+    assert.equal(calls.filter((c) => c.op === "otp").length, 2);
   });
   await check("an email guardian: a Turnkey token makes a sub-org whose only login is that email", async () => {
     calls.length = 0;

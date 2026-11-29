@@ -322,6 +322,8 @@ await check("a paid request whose resolve failed keeps the error and the sweep r
   assert.ok(await until(async () => Boolean((await store.findPaymentRequest(req.id))!.source.resolveError)), "no error recorded");
   assert.equal((await store.findPaymentRequest(req.id))!.source.resolvedAt, undefined);
   await sweepPaymentRequests();
+  assert.equal((await store.findPaymentRequest(req.id))!.source.resolveAttempts, 1, "the sweep waits a minute after a failure");
+  await sweepPaymentRequests(new Date(Date.now() + 61_000));
   const after = (await store.findPaymentRequest(req.id))!;
   assert.ok(after.source.resolvedAt, `still unresolved: ${after.source.resolveError}`);
   assert.equal(after.source.resolveAttempts, 2);
@@ -345,7 +347,8 @@ await check("the sweep stops retrying a failing resolve after RESOLVE_MAX_ATTEMP
     assert.ok(both.every((x) => x.status === "rejected"), "the second caller waits for the first and sees its outcome");
     assert.equal((await store.findPaymentRequest(req.id))!.source.resolveAttempts, 2);
     assert.equal(calls.filter((c) => c.op === "paymentSessionResolve" && c.vars.id === s.gid).length, 2);
-    for (let i = 0; i < RESOLVE_MAX_ATTEMPTS + 3; i++) await sweepPaymentRequests();
+    // Each sweep a day on, past the back-off.
+    for (let i = 0; i < RESOLVE_MAX_ATTEMPTS + 3; i++) await sweepPaymentRequests(new Date(Date.now() + 86_400_000));
   } finally {
     failAllResolves = false;
     console.error = error;

@@ -20,7 +20,7 @@ import {
   toCsv,
   isOwnTransfer,
 } from "../../domain/ledger.js";
-import { IncomeInvoiceError } from "../../domain/income-invoices.js";
+import { IncomeInvoiceError, monthOf } from "../../domain/income-invoices.js";
 import { invoicePayments, ownTransferAllowed } from "../../bookkeeping/statement.js";
 import { publicStatementLine } from "./bookkeeping-export.js";
 import { proofStateOf } from "../../domain/wallet-ownership.js";
@@ -364,7 +364,8 @@ export function createBookkeepingRoutes(deps: OrgRoutes): express.Router {
     const earliest = new Date();
     earliest.setMonth(earliest.getMonth() - months);
     const floor = earliest.toISOString().slice(0, 7);
-    const current = new Date().toISOString().slice(0, 7);
+    const timeZone = ctx.org.reporting.timeZone;
+    const current = monthOf(new Date().toISOString(), timeZone);
     // The report walks every month from `from` to `to`, so both are checked
     // here: a month, no later than the current one, in order. With `from`
     // floored at the plan window, that bounds the walk by the plan.
@@ -383,7 +384,7 @@ export function createBookkeepingRoutes(deps: OrgRoutes): express.Router {
       return res.status(400).json({ error: `to must not be before ${start}, the first month of the report.`, field: "to" });
     }
 
-    const rows = monthlyBalances(await store.ledgerOf(ctx.org.id), { from: start, to });
+    const rows = monthlyBalances(await store.ledgerOf(ctx.org.id), { from: start, to, timeZone });
     if (String(req.query.format) === "csv") {
       res.type("text/csv").attachment("monthly-balance.csv").send(toCsv(rows as never));
       return;
