@@ -30,7 +30,7 @@ import { operatorLabel, requireOperator } from "../http/guards.js";
 import { recentServerErrors } from "../http/error-log.js";
 import { onboardingOf, recoveryEnrolment } from "../admin/onboarding.js";
 import { issues, overview } from "../admin/overview.js";
-import { liveMonerium, moneriumOverview, storedMonerium } from "../admin/monerium.js";
+import { companyMoneriumOf, liveMonerium, moneriumOverview, storedMonerium } from "../admin/monerium.js";
 import { maskIdentifier } from "../admin/mask.js";
 import { attachRedeemOrder, mayAttachRedeemOrder } from "../transfers/attach-redeem-order.js";
 import { matchesPayoutEvidence } from "../transfers/review-evidence.js";
@@ -341,6 +341,7 @@ export function createAdminRouter() {
     ...(await publicUser(u)),
     onboarding: onboardingOf(u),
     recoveryEnrolment: recoveryEnrolment(u),
+    companyMonerium: await companyMoneriumOf(u),
   });
 
   router.get(

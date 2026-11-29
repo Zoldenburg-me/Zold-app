@@ -28,6 +28,8 @@ import { moneriumProfileState } from "./onboarding.js";
 import { maskIdentifier } from "./mask.js";
 import { redactedMessage } from "../http/log-cause.js";
 import { mapSeq } from "../seq.js";
+import { orgEntity } from "../domain/org-entity.js";
+import { companyEurAccount, companyIbanIssued, companyIbanState } from "../domain/org-monerium-iban.js";
 
 const asList = (v: any, key: string): any[] => (Array.isArray(v) ? v : Array.isArray(v?.[key]) ? v[key] : []);
 
@@ -68,6 +70,35 @@ export function moneriumAccountRow(u: User) {
     addresses: asList(m?.addresses, "addresses").length,
     refusal: u.moneriumRefusal,
   };
+}
+
+/**
+ * A company owner's bank link is the company's: the org's own Monerium keys
+ * and the IBAN Monerium issued onto its Safe. The person's row never holds
+ * either, so reading it alone shows a connected company as "not connected".
+ */
+export async function companyMoneriumOf(u: User) {
+  if (u.accountType !== "company") return undefined;
+  // shortcut: one members scan per company user, fine at today's few users; add a per-user member index when the admin list grows.
+  const mine = (await store.list("members")).filter((m) => m.userId === u.id && m.status === "active");
+  // An owner's company first: a member of several companies is shown the one they own.
+  mine.sort((a, b) => Number(b.role === "owner") - Number(a.role === "owner"));
+  for (const m of mine) {
+    const org = await store.findOrganisation(m.orgId);
+    if (!org || orgEntity(org) !== "company") continue;
+    const account = companyEurAccount(await store.accountsOf(org.id));
+    // Keys Monerium refused, or that no longer open the profile, are not a connection.
+    const keys = org.monerium && !org.monerium.rejectedAt && !org.monerium.profileMissingAt ? org.monerium : undefined;
+    return {
+      orgId: org.id,
+      org: org.legalName || org.name,
+      connectedAt: keys?.connectedAt,
+      profileState: keys?.profile.state,
+      ibanState: companyIbanState(org, account),
+      iban: companyIbanIssued(account) ? account!.identifier!.iban : undefined,
+    };
+  }
+  return undefined;
 }
 
 /** Every SEPA payout's redeem order, as Zold recorded it. */

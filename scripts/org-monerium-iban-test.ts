@@ -59,6 +59,7 @@ const { safeMessageHash } = await import("../services/api/src/wallet/candide.js"
 const { passkeySafeChallenge } = await import("../services/api/src/wallet/passkey-safe-plan.js");
 const { companyIbanState } = await import("../services/api/src/domain/org-monerium-iban.js");
 const { orgPageAccount } = await import("../services/api/src/routes/business/org-payment-page.js");
+const { companyMoneriumOf } = await import("../services/api/src/admin/monerium.js");
 const { MONERIUM } = await import("../services/api/src/config.js");
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const model: any = await import(pathToFileURL(path.join(ROOT, "services/api/public/business/org-monerium-model.js")).href);
@@ -276,6 +277,15 @@ try {
     assert.equal(r.data.monerium.companyIban.iban, IBAN);
     assert.ok(!r.text.includes("clientSecret"), "no secret in the answer");
     assert.equal(companyIbanState((await store.findOrganisation("org_co"))!, a), "issued");
+    // Admin reads a company owner's link from the company, not their own row.
+    const anna = (await store.findUser("u_anna"))!;
+    const co = await companyMoneriumOf({ ...anna, accountType: "company" });
+    assert.deepEqual([co?.orgId, co?.iban, co?.ibanState, co?.profileState], ["org_co", IBAN, "issued", "approved"]);
+    assert.equal(await companyMoneriumOf({ ...anna, accountType: "individual" }), undefined, "a personal account reads its own link");
+    const coKeys = (await store.findOrganisation("org_co"))!.monerium!;
+    await store.updateOrganisation("org_co", { monerium: { ...coKeys, rejectedAt: now } as any });
+    assert.equal((await companyMoneriumOf({ ...anna, accountType: "company" }))?.connectedAt, undefined, "refused keys are not a connection");
+    await store.updateOrganisation("org_co", { monerium: coKeys });
     // Issued: nothing more to sign.
     assert.equal((await call("POST", "/org_co/monerium/link/start", "u_anna")).data.code, "IBAN_ISSUED");
   });
