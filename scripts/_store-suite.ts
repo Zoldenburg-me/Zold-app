@@ -653,6 +653,62 @@ export async function conditionalWriteSuite(s: StoreBackend): Promise<void> {
   // Rule 4 over an organisation: a write only while a check on it holds.
   assert.equal(await s.updateOrganisationIf("org_b", () => false, () => ({ name: "never" })), null);
   assert.equal((await s.updateOrganisationIf("org_b", (o) => o.name === "B 2", (o) => ({ name: `${o.name}!` })))?.name, "B 2!");
+
+  // An erasure: refused while a transfer is in flight or an org would lose
+  // its last owner; then the row, its sessions and handle go, the personal
+  // org's contacts and wallets, personal payment requests and recoveries go,
+  // member rows lose name and email, and bookkeeping keeps the bare id.
+  const del = (id: string, n: string) => ({ id, name: `Del ${n}`, email: `${id}@example.com`, country: "DE", address: `0x${n.repeat(40)}`, iban: "", createdAt: now, paymentPage: { handle: id } } as any);
+  await s.addUser(del("u_del", "d"));
+  await s.addSession({ id: "s_del", userId: "u_del", tokenHash: "th-del", createdAt: now, lastUsedAt: now, expiresAt: iso(DAY) });
+  await s.addOrganisation({ id: "org_del", type: "business", name: "Del Co", createdAt: now, updatedAt: now } as any);
+  await s.addMember({ id: "m_del", orgId: "org_del", userId: "u_del", email: "u_del@example.com", name: "Del", role: "owner", status: "active", invitedAt: now } as any);
+  await s.addMember({ id: "m_del_staff", orgId: "org_del", userId: "u_b", email: "bo@example.com", role: "admin", status: "active", invitedAt: now } as any);
+  await s.addOrganisation({ id: "org_del_p", type: "personal", name: "Del", createdAt: now, updatedAt: now } as any);
+  await s.addMember({ id: "m_del_p", orgId: "org_del_p", userId: "u_del", email: "u_del@example.com", role: "owner", status: "active", invitedAt: now } as any);
+  const contact = (id: string, orgId: string) => ({ id, orgId, name: "Payee", email: "payee@example.com", wallets: [], bankAccounts: [], createdAt: now, updatedAt: now } as any);
+  await s.addContact(contact("ct_del_p", "org_del_p"));
+  await s.addContact(contact("ct_del_co", "org_del"));
+  await s.addImportedWallet({ id: "iw_del_p", orgId: "org_del_p", address: `0x${"d1".repeat(20)}`, chainId: 84532, label: "Mine", kind: "eoa", custody: "external", sync: { status: "pending" }, createdAt: now, updatedAt: now } as any);
+  const request = (id: string, code: string, extra = {}) => ({ id, code, userId: "u_del", state: "OPEN", payments: [], cryptoQuotes: [], source: { kind: "app" }, createdAt: now, updatedAt: now, ...extra } as any);
+  await s.addPaymentRequest(request("pr_del_p", "DELP0000000000"));
+  await s.addPaymentRequest(request("pr_del_co", "DELC0000000000", { orgId: "org_del", accountId: "acc_del_co" }));
+  await s.addDocument({ id: "doc_del", code: "DELDOC1", kind: "receipt", userId: "u_del", orgId: "org_del_p", createdAt: now } as any);
+  await s.addCryptoDeposit({ id: "dep_del", userId: "u_del", chainId: 84532, token: "EURE", txHash: hash("de"), logIndex: 0, amountUnits: "1", holding: "none", txs: [], createdAt: now, updatedAt: now } as any);
+  const inFlight = (o: { transferIds?: string[]; cryptoSendIds?: string[]; recoveryIds?: string[] }) =>
+    ({ ok: false, code: "IN_FLIGHT", transferIds: [], cryptoSendIds: [], recoveryIds: [], ...o });
+  // Unsigned CREATED moved nothing; signed, it is being relayed.
+  await s.addTransfer({ id: "t_del", userId: "u_del", quoteId: "q_del", rail: "sepa", state: "CREATED", sendEur: 1, txs: [], auth: { terms: "t" }, createdAt: now, updatedAt: now } as any);
+  await s.addTransfer({ id: "t_del_paid", userId: "u_del", quoteId: "q_del2", rail: "sepa", state: "PAID", sendEur: 1, txs: [], createdAt: now, updatedAt: now } as any);
+  await s.addCryptoSendUnderHold({ id: "cs_del", userId: "u_del", to: `0x${"11".repeat(20)}`, token: "EURE", amount: "1", capEur: 1, state: "SUBMITTED", deadline: Date.now() / 1000 + 600, createdAt: now, updatedAt: now } as any,
+    (await s.holdDailyCap("u_del", 1, 100, () => 0) as any).holdId);
+  await s.addRecoveryRequest({ id: "rr_del", userId: "u_del", status: "REVIEW_PENDING", requestedAt: now, updatedAt: now } as any);
+  assert.deepEqual(await s.deleteUser("u_del"), inFlight({ cryptoSendIds: ["cs_del"], recoveryIds: ["rr_del"] }), "an unsigned CREATED transfer does not block");
+  await s.updateCryptoSendFrom("cs_del", ["SUBMITTED"], { state: "SENT" });
+  await s.updateRecoveryRequest("rr_del", { status: "CANCELED" } as any);
+  assert.ok(await s.claimAuthorization("t_del"));
+  assert.deepEqual(await s.deleteUser("u_del"), inFlight({ transferIds: ["t_del"] }), "a signed CREATED transfer is in flight");
+  await s.updateTransfer("t_del", { state: "PAYOUT_SUBMITTED" } as any);
+  assert.deepEqual(await s.deleteUser("u_del"), inFlight({ transferIds: ["t_del"] }));
+  await s.updateTransfer("t_del", { state: "PAID" } as any);
+  assert.deepEqual(await s.deleteUser("u_del"), { ok: false, code: "LAST_OWNER", orgIds: ["org_del"] });
+  await s.updateMember("m_del_staff", { role: "owner" });
+  assert.deepEqual(await s.deleteUser("u_del", now), { ok: true });
+  assert.equal(await s.findUser("u_del"), undefined);
+  assert.equal(await s.findUserByHandle("u_del"), undefined, "the handle is free");
+  assert.equal(await s.findSessionByTokenHash("th-del"), undefined);
+  assert.equal((await s.findTransfer("t_del"))?.userId, "u_del");
+  assert.deepEqual(json(await s.findMember("m_del")), json({ id: "m_del", orgId: "org_del", userId: "u_del", email: "", role: "owner", status: "deactivated", invitedAt: now, deactivatedAt: now }));
+  assert.equal((await s.findMember("m_del_staff"))?.email, "bo@example.com", "another member is untouched");
+  assert.deepEqual(await s.contactsOf("org_del_p"), [], "the personal org's contacts are erased");
+  assert.deepEqual(await s.importedWalletsOf("org_del_p"), [], "and its imported wallets");
+  assert.equal((await s.findContact("ct_del_co"))?.name, "Payee", "a company's contact is the company's");
+  assert.equal(await s.findPaymentRequest("pr_del_p"), undefined, "a personal payment request is erased");
+  assert.ok(await s.findPaymentRequest("pr_del_co"), "a company link stays the company's");
+  assert.deepEqual(await s.recoveryRequestsForUser("u_del"), [], "recovery requests are erased");
+  assert.ok(await s.findDocumentByCode("DELDOC1"), "a bookkeeping document is kept");
+  assert.equal((await s.findCryptoDeposit(84532, hash("de"), 0))?.userId, "u_del", "a crypto deposit is bookkeeping, kept");
+  assert.deepEqual(await s.deleteUser("u_del"), { ok: false, code: "NOT_FOUND" });
 }
 
 /**
