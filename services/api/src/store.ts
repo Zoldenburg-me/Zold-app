@@ -1075,6 +1075,11 @@ export const jsonCore = {
     const h = handle.trim().toLowerCase();
     return db.users.find((u) => u.paymentPage?.handle === h);
   },
+  /** The user whose payment page shows this deposit address. */
+  findUserByDepositAddress(address: string) {
+    const needle = address.trim().toLowerCase();
+    return db.users.find((u) => u.paymentPage?.depositAddress?.toLowerCase() === needle);
+  },
   findUser(id: string) {
     return db.users.find((u) => u.id === id);
   },

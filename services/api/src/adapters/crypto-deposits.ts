@@ -40,6 +40,7 @@ import { safeDebitBlocker } from "../orchestrator.js";
 import { walletBlocker } from "../domain/wallet-tier.js";
 import { midRates, referenceRate } from "../rates.js";
 import { attributeDepositToRequest, noteDepositSettled, settleLiveInvoice } from "../routes/payment-requests.js";
+import { livePaymentPage } from "../routes/payment-page.js";
 import { buildCryptoSettlement, ownerInvoiceView, settlementRef, settlementUpdate } from "../domain/invoices.js";
 import { writeStatementLines } from "../bookkeeping/writer.js";
 import { readLogWindow } from "../log-range.js";
@@ -1119,6 +1120,22 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
   }
 
   await store.setCryptoDepositCursor(cursorKey, toBlock);
+
+  // Money at a page's Candide forwarder moves on to the Safe only while the
+  // forwarder is activated, and activation is renewed only when someone asks
+  // for the page. A payer who saved the address can pay after it lapsed:
+  // renewing now has the relayer pick that deposit up.
+  for (const userId of new Set(fresh.filter((d) => d.userId && d.paymentAddress).map((d) => d.userId!))) {
+    const user = await store.findUser(userId);
+    const page = user?.paymentPage;
+    if (!user || page?.forwarder?.provider !== "candide") continue;
+    if (!fresh.some((d) => d.userId === userId && d.paymentAddress?.toLowerCase() === page.depositAddress.toLowerCase())) continue;
+    try {
+      await livePaymentPage(user);
+    } catch (err: any) {
+      console.error(`crypto-in: could not renew the page forwarder for ${userId}: ${describeCause(err)}`);
+    }
+  }
 
   // Does this money pay a link? Decided BEFORE settlement, so the link's
   // invoice is on the deposit when the settlement is written.
