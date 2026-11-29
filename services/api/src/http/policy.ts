@@ -60,24 +60,6 @@ export const adminHostPolicy: express.RequestHandler = (req, res, next) => {
 };
 
 /**
- * Headers every response carries.
- *
- * `no-referrer` because several of our URLs ARE credentials (/r/<slug>,
- * /invoice/<token>, /pay/<handle>/<code>) and any outbound request or link
- * click would otherwise carry at least our origin, and on a same-origin
- * navigation the full path, to wherever it lands.
- *
- * The CSP keeps every script, style, font, fetch and worker on our own
- * origin: the app holds a session and a device key in localStorage, so the
- * thing to deny an injected script is somewhere to send them, and no page
- * runs inline script. Every page shares that origin and that localStorage,
- * so one page allowing inline script would expose all of them. /app and
- * /business add one hash, APP_CONTENT_SECURITY_POLICY.
- * frame-ancestors 'none' because nothing embeds us (the Shopify app is not
- * embedded) and a framed pay or passkey page is a clickjacking surface.
- */
-
-/**
  * The import map index.html and business.html carry inline (a browser will
  * not load one from a file). Its hash is the only inline script /app and
  * /business allow; editing the map means recomputing this, and
@@ -110,6 +92,23 @@ export function guardianPageCsp(turnkeyOrigin?: string): string {
  */
 export const STRICT_TRANSPORT_SECURITY = "max-age=300; includeSubDomains";
 
+/**
+ * Headers every response carries.
+ *
+ * `no-referrer` because several of our URLs ARE credentials (/r/<slug>,
+ * /invoice/<token>, /pay/<handle>/<code>) and any outbound request or link
+ * click would otherwise carry at least our origin, and on a same-origin
+ * navigation the full path, to wherever it lands.
+ *
+ * The CSP keeps every script, style, font, fetch and worker on our own
+ * origin: the app holds a session and a device key in localStorage, so the
+ * thing to deny an injected script is somewhere to send them, and no page
+ * runs inline script. Every page shares that origin and that localStorage,
+ * so one page allowing inline script would expose all of them. /app and
+ * /business add one hash, APP_CONTENT_SECURITY_POLICY.
+ * frame-ancestors 'none' because nothing embeds us (the Shopify app is not
+ * embedded) and a framed pay or passkey page is a clickjacking surface.
+ */
 export function securityHeadersFor(production: boolean): express.RequestHandler {
   return (_req, res, next) => {
     res.setHeader("referrer-policy", "no-referrer");
