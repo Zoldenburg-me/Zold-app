@@ -641,9 +641,11 @@ export function createCryptoSendsRouter({ requireUserSession, ...deps }: CryptoS
       } catch (err) {
         // Sent but unconfirmed stays SUBMITTED and keeps counting: it may land.
         const uncertain = err instanceof SafeOperationUncertainError;
-        const done = await store.updateCryptoSend(send.id, {
+        // From SUBMITTED only: the row has its hash since the claim, so the
+        // settle sweep may already have marked it SENT.
+        const done = (await store.updateCryptoSendFrom(send.id, ["SUBMITTED"], {
           ...(uncertain ? { userOpHash: err.userOpHash, error: "sent, not yet confirmed" } : { state: "FAILED", error: redactedMessage(err) }),
-        });
+        })) ?? (await store.findCryptoSend(send.id))!;
         console.error(`crypto send ${send.id}: submission ${uncertain ? "unconfirmed" : "failed"}: ${describeCause(err)}`);
         return res.status(uncertain ? 202 : 502).json(await publicSend(done));
       }

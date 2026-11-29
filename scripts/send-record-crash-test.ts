@@ -265,7 +265,7 @@ const SCENARIOS: Record<string, Scenario> = {
     crashOn: () => false,
     expect: {
       state: "REFUNDED", refunded: true, sends: [], refundEur: 0.99, orderCalls: 0,
-      absent: ["monerium.redeem.placed"], error: /redeem order failed/,
+      absent: ["monerium.redeem.placed"], error: /could not get access to your Monerium account/,
     },
   },
   // The refusal is in memory only when the process dies: the restart cannot

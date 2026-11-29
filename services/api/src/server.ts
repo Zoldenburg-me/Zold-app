@@ -506,7 +506,7 @@ if (CRYPTO_IN.enabled) startCryptoDepositPoller();
 // The dollar token is labelled by its own symbol(); a test token that cannot be
 // read is refused here rather than drawn as USDC.
 await loadUsdToken();
-const server = app.listen(API_PORT, API_HOST, () => {
+app.listen(API_PORT, API_HOST, () => {
   console.log(`Zold API listening on http://${API_HOST}:${API_PORT}`);
   /**
    * Log the custody posture at startup. Whether the orchestrator holds user
@@ -534,20 +534,6 @@ const server = app.listen(API_PORT, API_HOST, () => {
           : `paid by each Safe in token ${CANDIDE.gas.token} through ${urlForLog(CANDIDE.paymasterUrl)}`
     }.`,
   );
-});
-
-/**
- * A deploy stops the unit with SIGTERM (TimeoutStopSec=30s): take no new
- * requests and let the open ones finish, so a send caught between "order
- * placed" and "outcome saved" lands its write instead of waking up in review.
- * Sweeps that fire in the window are not stopped: each records its intent
- * first, as it does for a crash.
- */
-process.once("SIGTERM", () => {
-  console.log("SIGTERM: taking no new requests, waiting up to 25 s for open ones");
-  server.close(() => process.exit(0));
-  server.closeIdleConnections();
-  setTimeout(() => process.exit(0), 25_000).unref();
 });
 
 /**

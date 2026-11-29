@@ -1308,11 +1308,14 @@ export async function executeSepaTransfer(
           });
         }
         txs.push({ step: "monerium.redeem.refused", hash: "0x" });
+        console.warn(`transfer ${transfer.id}: redeem refused before the order: ${describeCause(err)}`);
         return await failAndCompensate(
           transfer.id,
           err instanceof MoneriumAccessError
             ? new Error("Monerium refused Zold's access to your Monerium account, so no payment was sent. Connect Monerium again, then send it again.")
-            : new Error(`redeem order failed: ${sliceChars(redactedMessage(err), 200)}`),
+            : err instanceof MoneriumTokenError || err instanceof EncryptionUnavailableError
+              ? new Error("Zold could not get access to your Monerium account just now, so no payment was sent. Try again in a few minutes.")
+              : new Error(`redeem order failed: ${sliceChars(redactedMessage(err), 200)}`),
           txs,
         );
       }
