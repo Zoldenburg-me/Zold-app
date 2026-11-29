@@ -755,9 +755,6 @@ export interface ComplianceReport {
   totals: InvoiceTotals;
 }
 
-/** §33 UStDV: simplified content up to €250 GROSS. */
-export const KLEINBETRAG_LIMIT_CENTS = 250_00;
-
 const has = (v?: unknown) => typeof v === "string" && v.trim() !== "";
 
 /**

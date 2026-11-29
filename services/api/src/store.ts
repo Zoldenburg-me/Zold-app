@@ -488,13 +488,6 @@ export const jsonCore = {
     db.quotes.push(q);
     persist();
   },
-  updateQuote(id: string, patch: Partial<Quote>) {
-    const q = db.quotes.find((x) => x.id === id);
-    if (!q) throw new Error(`unknown quote ${id}`);
-    Object.assign(q, patch);
-    persist();
-    return q;
-  },
   /**
    * Consume an OPEN quote that has not expired, once (§2, quote → transfer).
    * The expiry is checked here, on the stored row, not only by the caller:
@@ -655,12 +648,12 @@ export const jsonCore = {
     return result;
   },
   /**
-   * One share per transfer, deliberately.
+   * One live share per transfer, deliberately.
    *
-   * Re-sharing a transfer edits the existing record instead of minting a second
-   * slug, so tightening a selection actually tightens what is public. Two live
-   * links to one transfer would mean the generous first link kept working after
-   * the sender thought they had narrowed it.
+   * Re-sharing a transfer revokes the live record and adds one with a new slug
+   * (routes/receipt-shares.ts), so tightening a selection actually tightens
+   * what is public. Two live links to one transfer would mean the generous
+   * first link kept working after the sender thought they had narrowed it.
    */
   findReceiptShareByTransfer(transferId: string) {
     const shares = db.receiptShares.filter((s) => s.transferId === transferId);
@@ -889,13 +882,6 @@ export const jsonCore = {
     db.receiptShares.push(s);
     persist();
   },
-  updateReceiptShare(id: string, patch: Partial<ReceiptShare>) {
-    const s = db.receiptShares.find((x) => x.id === id);
-    if (!s) throw new Error(`unknown receipt share ${id}`);
-    Object.assign(s, patch, { updatedAt: new Date().toISOString() });
-    persist();
-    return s;
-  },
   revokeReceiptShare(id: string) {
     const s = db.receiptShares.find((x) => x.id === id);
     if (!s) throw new Error(`unknown receipt share ${id}`);
@@ -1055,10 +1041,6 @@ export const jsonCore = {
     const h = handle.trim().toLowerCase();
     return db.organisations.find((o) => o.paymentPage?.handle === h);
   },
-  findUserByIban(iban: string) {
-    const norm = iban.replace(/\s/g, "").toUpperCase();
-    return db.users.find((u) => u.iban.replace(/\s/g, "").toUpperCase() === norm);
-  },
   findQuote(id: string) {
     return db.quotes.find((q) => q.id === id);
   },
@@ -1103,8 +1085,8 @@ export const jsonCore = {
     return s;
   },
 
-  /** An ERC-20 transfer is identified by its tx and position in it. */
-  /** The deposit of one Transfer log on one chain (§2, crypto deposits). */
+  /** The deposit of one Transfer log on one chain (§2, crypto deposits): an
+   *  ERC-20 transfer is identified by its tx and position in it. */
   findCryptoDeposit(chainId: number, txHash: string, logIndex: number) {
     return db.cryptoDeposits.find(
       (d) => d.chainId === chainId && d.txHash.toLowerCase() === txHash.toLowerCase() && d.logIndex === logIndex,
@@ -1499,13 +1481,6 @@ export const jsonCore = {
   },
   addChartAccount(c: ChartAccount) {
     db.chartAccounts.push(c);
-    persist();
-    return c;
-  },
-  updateChartAccount(id: string, patch: Partial<ChartAccount>) {
-    const c = db.chartAccounts.find((x) => x.id === id);
-    if (!c) throw new Error(`unknown chart account ${id}`);
-    Object.assign(c, patch);
     persist();
     return c;
   },

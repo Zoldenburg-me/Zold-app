@@ -638,7 +638,6 @@ export function createPgStore(database: Database): StoreBackend {
         await prune<Quote>(t, TABLE.quotes, "status IS DISTINCT FROM 'CONSUMED'", [], (x) => !(x.status === "CONSUMED" || Date.parse(x.expiresAt) > stale));
         await insert(t, TABLE.quotes, qt);
       }),
-    updateQuote: (id, patch) => patchRow<Quote>(TABLE.quotes, id, "quote", patch, false),
     consumeQuote: async (id, now = Date.now()) =>
       (await change<Quote, boolean>(TABLE.quotes, id, `unknown quote ${id}`, (x) => {
         if (!quoteConsumable(x, now)) return null;
@@ -875,7 +874,6 @@ export function createPgStore(database: Database): StoreBackend {
     async addReceiptShare(s: ReceiptShare) {
       await insert(q, TABLE.receiptShares, s);
     },
-    updateReceiptShare: (id, patch) => patchRow<ReceiptShare>(TABLE.receiptShares, id, "receipt share", patch, true),
     revokeReceiptShare: async (id) =>
       (await change<ReceiptShare>(TABLE.receiptShares, id, `unknown receipt share ${id}`, (s) => {
         s.revokedAt = new Date().toISOString();
@@ -1008,7 +1006,6 @@ export function createPgStore(database: Database): StoreBackend {
     findUserByHandle: (handle) => first<User>(q, TABLE.users, "page_handle = $1", [handle.trim().toLowerCase()]),
     findUser: (id) => first<User>(q, TABLE.users, "id = $1", [id]),
     findOrgByHandle: (handle) => first<Organisation>(q, TABLE.organisations, "page_handle = $1", [handle.trim().toLowerCase()]),
-    findUserByIban: (iban) => first<User>(q, TABLE.users, "iban_bare = $1", [iban.replace(/\s/g, "").toUpperCase()]),
     findQuote: (id) => first<Quote>(q, TABLE.quotes, "id = $1", [id]),
     findTransfer: (id) => first<Transfer>(q, TABLE.transfers, "id = $1", [id]),
 
@@ -1268,7 +1265,6 @@ export function createPgStore(database: Database): StoreBackend {
       await insert(q, TABLE.chartAccounts, c);
       return c;
     },
-    updateChartAccount: (id, patch) => patchRow<ChartAccount>(TABLE.chartAccounts, id, "chart account", patch, false),
     rulesOf: (orgId) => rows<AccountRule>(q, TABLE.accountRules, "org_id = $1", [orgId]),
     async addAccountRule(r: AccountRule) {
       await insert(q, TABLE.accountRules, r);

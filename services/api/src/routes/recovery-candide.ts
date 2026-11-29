@@ -29,7 +29,7 @@
  * passkey signs in through the ordinary passkey login.
  */
 import express from "express";
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { HARNESS, RECOVERY, SECURITY } from "../config.js";
 import { store, type RecoveryRequest, type User } from "../store.js";
 import { operatorLabel, requireOperator } from "../http/guards.js";
@@ -69,8 +69,9 @@ import {
   submitSignatureChallenge,
   verifyRegistration as verifyChannelOtp,
 } from "../recovery/candide-guardian.js";
-import { b64urlToBuf, bufToB64url, issueChallenge, verifyAssertionForChallenge, verifyRegistration } from "../webauthn.js";
-import { claimRelay, endRelay, publicRecoveryRequest, relayStale, releaseRelay, starterRecoveryRequest, type Relay } from "../recovery.js";
+import { b64urlToBuf, issueChallenge, verifyAssertionForChallenge, verifyRegistration } from "../webauthn.js";
+import { claimRelay, endRelay, hashSecret, presentedSecret, publicRecoveryRequest, relayStale, releaseRelay, secretMatchesHash, starterRecoveryRequest, type Relay } from "../recovery.js";
+import { passkeySafeChallenge } from "../wallet/passkey-safe-plan.js";
 import { hostedGuardianBlocked, ONE_GUARDIAN_MESSAGE } from "../recovery/one-guardian.js";
 import { bindRecoveredPasskey, deployVerifierForOwner } from "../recovery/recovered-passkey.js";
 import { ADDRESS_RE } from "../domain/contacts.js";
@@ -130,39 +131,15 @@ async function newCandideRequest(r: RecoveryRequest): Promise<RecoveryRequest> {
   return r;
 }
 
-const RECOVERY_SECRET_HEADER = "x-recovery-secret";
-const hashSecret = (secret: string) => createHash("sha256").update(secret, "utf8").digest("hex");
-
-/** The caller's per-request secret, from the header (or, on start, the body). */
-function presentedSecret(req: express.Request): string {
-  const h = req.get(RECOVERY_SECRET_HEADER);
-  if (typeof h === "string" && h) return h;
-  const b = req.body?.recoverySecret;
-  return typeof b === "string" ? b : "";
-}
-
-/** Constant-time check of a presented secret against the request's hash. A
- *  request with no hash (created before secrets existed) matches nothing:
+/** A request with no hash (created before secrets existed) matches nothing:
  *  the sweep still finalizes it, and its new passkey signs in normally. */
-function secretMatches(r: RecoveryRequest, secret: string): boolean {
-  const stored = r.candide?.accessHash;
-  if (!stored || !secret || secret.length > 256) return false;
-  const a = Buffer.from(hashSecret(secret), "hex");
-  const b = Buffer.from(stored, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const secretMatches = (r: RecoveryRequest, secret: string) => secretMatchesHash(r.candide?.accessHash, secret);
 const OTP_TICKET_HEADER = "x-recovery-otp-ticket";
 
 /** The OTP ticket issued to the browser that registered the new passkey. */
 function otpTicketMatches(r: RecoveryRequest, req: express.Request): boolean {
-  const stored = r.candide?.otpTicketHash;
-  const ticket = req.get(OTP_TICKET_HEADER) ?? "";
-  if (!stored || !ticket || ticket.length > 256) return false;
-  const a = Buffer.from(hashSecret(ticket), "hex");
-  const b = Buffer.from(stored, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
+  return secretMatchesHash(r.candide?.otpTicketHash, req.get(OTP_TICKET_HEADER) ?? "");
 }
-const passkeySafeChallenge = (h: `0x${string}`) => bufToB64url(Buffer.from(h.slice(2), "hex"));
 
 function fail(res: express.Response, err: unknown) {
   if (err instanceof CandideGuardianError) {
