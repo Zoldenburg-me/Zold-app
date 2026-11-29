@@ -871,7 +871,7 @@ export function createMoneriumRouter(deps: MoneriumDeps) {
 
       // The row as stored, held: `user` was read before the Monerium calls, and
       // KYC may have moved (manual_review, rejected) since. Approve from this.
-      const updated = await store.tx(async () => { const fresh = (await store.lockUser(user.id)) ?? user; return await store.patchUserSub(user.id, "monerium", (m) => ({ ...m!, profileId, ...snapshot }), {
+      const updated = await store.tx(async () => { const fresh = (await store.lockUser(user.id)) ?? user; return await store.patchUserSub(user.id, "monerium", (m) => { const { context: _context, ...kept } = m as NonNullable<User["monerium"]> & { context?: unknown }; return { ...kept, profileId, accountEmail: snapshot.accountEmail, ...keptSnapshot({ address: fresh.address, profileId }, snapshot) }; }, {
         // What Monerium attributes to THIS address, or nothing. Falling back to
         // a previously stored value would preserve a mis-attribution.
         iban,

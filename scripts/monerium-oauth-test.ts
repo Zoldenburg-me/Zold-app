@@ -571,6 +571,11 @@ try {
     assert.equal(r.data.kycStatus, "pending", "a requested IBAN is not an issued one");
     const db = readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
     assert.ok(!db.includes("privateKey"), "activation must not require storing user private key material");
+    const m = JSON.parse(db).users.find((u: any) => u.id === userId).monerium;
+    const row = JSON.stringify(m).toLowerCase();
+    for (const other of [EXISTING_IBAN.toLowerCase(), OTHER_LINKED]) assert.ok(!row.includes(other), `${other} stored by activate`);
+    assert.equal("context" in m, false, "activate stores no auth context");
+    assert.ok(m.profiles.every((p: any) => p.id === m.profileId || Object.keys(p).join() === "id,kind"), "activate stores other profiles as id and kind only");
   });
 
   await t("the IBAN Monerium issues later approves the account and opens funding", async () => {
