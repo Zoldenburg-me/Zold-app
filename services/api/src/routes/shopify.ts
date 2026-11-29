@@ -68,7 +68,6 @@ import {
   paymentSessionResolve,
   paymentsAppConfigure,
   refundSessionReject,
-  ShopifyApiError,
   voidSessionReject,
   webhookSubscriptionCreate,
   webhookSubscriptionDelete,
