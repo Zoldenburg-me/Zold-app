@@ -185,6 +185,7 @@ export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
     // Who may is asked first: a member without it learns nothing from a 400.
     if ((b.logo !== undefined || (b.logoId !== undefined && b.logoId !== stored?.logoId)) && !requirePermission(ctx, res, "org.update")) return;
     let logo: { id: string; dataUrl: string } | undefined;
+    if (b.logo !== undefined && b.logoId !== undefined) return res.status(400).json({ error: "Send either a logo or the logoId of one kept, not both.", field: "logo" });
     if (b.logo === null) next.logoId = undefined;
     else if (b.logoId !== undefined) {
       // One the org already keeps, chosen again.

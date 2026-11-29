@@ -664,8 +664,8 @@ RENDER["invoicing-settings"] = async () => {
 };
 
 /** Scale the picked file to fit 800 x 230 in the browser, then save it on its
- *  own: a logo is not part of the form's Save. The server checks it again. */
-/** `rerender` is shell.js's render, passed in: shell.js imports this module. */
+ *  own: a logo is not part of the form's Save. The server checks it again.
+ *  `rerender` is shell.js's render, passed in: shell.js imports this module. */
 function bindLogoUpload(box, rerender) {
   // Logos used before, to choose again: only where the controls are (org.update).
   const kept = box.querySelector("#i-logos-kept");
