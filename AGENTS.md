@@ -38,11 +38,10 @@ THREE RULES OVERRIDE CONVENIENCE:
 
 - **Chain**: `TRANSF_CHAIN_ID` selects it; default **8453 (Base mainnet)**.
   `deployments.json` is keyed by chain id; on a real chain it holds only EURe
-  and USDC. zoldhq.com runs **Base Sepolia (84532)** + Monerium sandbox;
-  app.zoldhq.com runs **Base mainnet** + Monerium production, owner only
-  behind Cloudflare Access. zoldhq.com is an Akash lease on the JSON store
-  (closing it deletes its accounts); app.zoldhq.com runs on the Oracle host
-  on Postgres (`docs/oracle-host.md`, technical-architecture §18.1).
+  and USDC. app.zoldhq.com is the only deployment: **Base mainnet** +
+  Monerium production, on the Oracle host on Postgres (`docs/oracle-host.md`,
+  technical-architecture §18.1). zoldhq.com is the static website on
+  Cloudflare Pages (`docs/zoldhq-static-site.md`); no testnet runs.
 - **Identity is Monerium's.** Signup: name, email, company name → Google/
   Apple/email guardian or skip → passkey → Safe deployed → Home's checklist:
   "Where you live" (segment) → Monerium OAuth *or* API keys → IBAN. `POST /api/users`

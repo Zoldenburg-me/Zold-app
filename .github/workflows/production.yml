@@ -1,7 +1,7 @@
-# Rebuilds the `production` branch after every merge to main. zoldhq.com
-# watches `production` and deploys each new commit on it, so this workflow is
-# how a merge reaches the site. It never talks to Akash and holds no secret
-# beyond the job's own GITHUB_TOKEN.
+# Rebuilds the `production` branch after every merge to main. app.zoldhq.com
+# (the Oracle host's zold-deploy@mainnet.timer) watches `production` and
+# deploys each new commit on it, so this workflow is how a merge reaches the
+# app. It holds no secret beyond the job's own GITHUB_TOKEN.
 name: production
 
 on:

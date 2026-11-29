@@ -366,13 +366,13 @@ Say this plainly rather than letting the surface imply otherwise:
 - **PWA install on iOS is untested**: a home-screen web app may get storage
   separate from Safari, and the device key lives in localStorage — onboarding in
   Safari then installing could strand an account.
-- **Mainnet runs the Postgres store; testnet runs the JSON store.**
+- **Mainnet runs the Postgres store; no testnet runs.**
   app.zoldhq.com runs on the Oracle host on Postgres 17
   (`STORE_BACKEND=postgres`, `docs/oracle-host.md`), imported from its
   db.json: the pre-import report on that file found nothing blocking, and
   every collection's count and hash matched on import. The smoke after the
-  import moved no money. zoldhq.com still runs the JSON store on its Akash
-  lease; its report, cluster and import have not run. The schema has no
+  import moved no money. The Sepolia testnet on zoldhq.com closed on
+  2026-11-29 with its data; zoldhq.com is the static website. The schema has no
   foreign keys. `pg-export` (the rollback) has run only on fixtures and in
   `check:pg`. Mainnet's cluster has a full backup in both repositories (OCI
   Frankfurt and Cloudflare R2) and daily dumps; each alert has fired once and
