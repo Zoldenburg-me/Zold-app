@@ -40,6 +40,7 @@ import { safeDebitBlocker } from "../orchestrator.js";
 import { walletBlocker } from "../domain/wallet-tier.js";
 import { midRates, referenceRate } from "../rates.js";
 import { attributeDepositToRequest, noteDepositSettled, settleLiveInvoice } from "../routes/payment-requests.js";
+import { livePaymentPage } from "../routes/payment-page.js";
 import { buildCryptoSettlement, ownerInvoiceView, settlementRef, settlementUpdate } from "../domain/invoices.js";
 import { writeStatementLines } from "../bookkeeping/writer.js";
 import { readLogWindow } from "../log-range.js";
@@ -335,7 +336,7 @@ export async function settleOnArrival(deposit: CryptoDeposit): Promise<CryptoDep
         : {}),
       ...(row.token === "USDC" && row.holding !== "converted" ? { creditedUsdc: row.amountUsdc ?? 0 } : {}),
     }));
-    if (!settled) return (await store.list("cryptoDeposits")).find((d) => d.id === deposit.id) ?? deposit;
+    if (!settled) return (await store.findCryptoDeposit(deposit.chainId, deposit.txHash, deposit.logIndex)) ?? deposit;
     if (settled.invoiceId) await recordInvoiceSettlement(settled);
     await noteDepositSettled(settled);
     return settled;
@@ -358,7 +359,7 @@ async function settleCompanyArrival(deposit: CryptoDeposit): Promise<CryptoDepos
     row.token === "USDC"
       ? { holding: "held", creditedUsdc: row.amountUsdc ?? 0, reason: "held in the company's Safe" }
       : { holding: "none", reason: undefined });
-  if (!settled) return (await store.list("cryptoDeposits")).find((d) => d.id === deposit.id) ?? deposit;
+  if (!settled) return (await store.findCryptoDeposit(deposit.chainId, deposit.txHash, deposit.logIndex)) ?? deposit;
   if (settled.invoiceId) await recordInvoiceSettlement(settled);
   return settled;
 }
@@ -770,7 +771,7 @@ export async function settleUnconfirmedConversions(outcome = userOperationOutcom
       // Its outcome is on record (settling writes holding, fill and txs in one
       // write), so the intent goes too, or the rest of a partial fill would be
       // blocked as an unrecorded outcome.
-      if ((await store.list("cryptoDeposits")).find((x) => x.id === d.id)?.holding !== "unconfirmed") {
+      if ((await store.findCryptoDeposit(d.chainId, d.txHash, d.logIndex))?.holding !== "unconfirmed") {
         await clearSettledIntent(d.id);
         continue;
       }
@@ -1120,6 +1121,22 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
 
   await store.setCryptoDepositCursor(cursorKey, toBlock);
 
+  // Money at a page's Candide forwarder moves on to the Safe only while the
+  // forwarder is activated, and activation is renewed only when someone asks
+  // for the page. A payer who saved the address can pay after it lapsed:
+  // renewing now has the relayer pick that deposit up.
+  for (const userId of new Set(fresh.filter((d) => d.userId && d.paymentAddress).map((d) => d.userId!))) {
+    const user = await store.findUser(userId);
+    const page = user?.paymentPage;
+    if (!user || page?.forwarder?.provider !== "candide") continue;
+    if (!fresh.some((d) => d.userId === userId && d.paymentAddress?.toLowerCase() === page.depositAddress.toLowerCase())) continue;
+    try {
+      await livePaymentPage(user);
+    } catch (err: any) {
+      console.error(`crypto-in: could not renew the page forwarder for ${userId}: ${describeCause(err)}`);
+    }
+  }
+
   // Does this money pay a link? Decided BEFORE settlement, so the link's
   // invoice is on the deposit when the settlement is written.
   for (const deposit of fresh) {
@@ -1131,7 +1148,7 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
   }
 
   for (const stale of fresh) {
-    const deposit = (await store.list("cryptoDeposits")).find((d) => d.id === stale.id) ?? stale;
+    const deposit = (await store.findCryptoDeposit(stale.chainId, stale.txHash, stale.logIndex)) ?? stale;
     try {
       await settleOnArrival(deposit);
     } catch (err: any) {
@@ -1208,7 +1225,7 @@ export async function sweepPendingCryptoDeposits(): Promise<number> {
       console.error(`crypto-in: could not attribute deposit ${d.id} to a request: ${describeCause(err)}`);
     }
     try {
-      await settleOnArrival((await store.list("cryptoDeposits")).find((x) => x.id === d.id) ?? d);
+      await settleOnArrival((await store.findCryptoDeposit(d.chainId, d.txHash, d.logIndex)) ?? d);
       n++;
     } catch (err: any) {
       console.error(`crypto-in: could not settle deposit ${d.id}: ${describeCause(err)}`);

@@ -26,12 +26,13 @@
 import { mapSeq } from "../seq.js";
 import express from "express";
 import { hashTypedData } from "viem";
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { CHAIN_ID, HARNESS, RECOVERY, SECURITY } from "../config.js";
 import { store, type RecoveryRequest, type User } from "../store.js";
 import { operatorLabel, requireOperator } from "../http/guards.js";
 import { describeCause, describeError, shortErrorForClient, redactedMessage } from "../http/log-cause.js";
-import { publicRecoveryRequest, starterRecoveryRequest } from "../recovery.js";
+import { hashSecret, presentedSecret, publicRecoveryRequest, secretMatchesHash, starterRecoveryRequest } from "../recovery.js";
+import { passkeySafeChallenge } from "../wallet/passkey-safe-plan.js";
 import { recoveryEnrolment } from "../admin/onboarding.js";
 import { bindRecoveredPasskey, deployVerifierForOwner } from "../recovery/recovered-passkey.js";
 import {
@@ -65,7 +66,7 @@ import {
   type PasskeySafeDeploymentPlan,
   type RecoveryModuleState,
 } from "../wallet/candide.js";
-import { b64urlToBuf, bufToB64url, issueChallenge, verifyRegistration } from "../webauthn.js";
+import { b64urlToBuf, issueChallenge, verifyRegistration } from "../webauthn.js";
 import { ADDRESS_RE } from "../domain/contacts.js";
 import { RELAY_TIMEOUT_MS, claimRelay, endRelay, releaseRelay } from "../recovery.js";
 import { checkOpAssertion } from "../http/passkey-assertion.js";
@@ -103,24 +104,10 @@ const prune = (now = Date.now()) => {
   for (const [id, e] of pendingOps) if (e.expiresAt < now) pendingOps.delete(id);
 };
 
-const hashSecret = (secret: string) => createHash("sha256").update(secret, "utf8").digest("hex");
-function presentedSecret(req: express.Request): string {
-  const h = req.get("x-recovery-secret");
-  if (typeof h === "string" && h) return h;
-  const b = req.body?.recoverySecret;
-  return typeof b === "string" ? b : "";
-}
-function secretMatches(r: RecoveryRequest, secret: string): boolean {
-  const stored = r.zoldenburg?.accessHash;
-  if (!stored || !secret || secret.length > 256) return false;
-  const a = Buffer.from(hashSecret(secret), "hex");
-  const b = Buffer.from(stored, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const secretMatches = (r: RecoveryRequest, secret: string) => secretMatchesHash(r.zoldenburg?.accessHash, secret);
 /** Eight characters a person can read out on a call; not a capability. */
 const newReference = () => randomBytes(5).toString("hex").toUpperCase().replace(/(.{5})/, "$1-").slice(0, 11);
 
-const passkeySafeChallenge = (h: `0x${string}`) => bufToB64url(Buffer.from(h.slice(2), "hex"));
 const toAssertion = (body: any) => ({
   authenticatorData: b64urlToBuf(body.authenticatorData),
   clientDataJSON: b64urlToBuf(body.clientDataJSON),
@@ -804,24 +791,37 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
       if (!owner) return res.status(400).json({ error: "could not read the new passkey's public key" });
       // The new passkey becomes the ONLY owner.
       const newOwners: `0x${string}`[] = [passkeyAccountAddress(owner)];
-      const updated = await store.updateRecoveryRequest(request.id, {
-        status: "REVIEW_PENDING",
-        // The review and the 1 € check get the full wait from here.
-        expiresAt: new Date(Date.now() + RECOVERY.requestTtlHours * 3600_000).toISOString(),
-        zoldenburg: {
-          ...request.zoldenburg,
-          newPasskey: {
-            credentialId,
-            publicKey: reg.key,
-            signCount: reg.signCount,
-            rpId: SECURITY.rpId,
-            attestation,
-            createdAt: new Date().toISOString(),
+      // Canceled, rejected or expired since the read above: record nothing.
+      // Read and written in one transaction under the user lock, as the
+      // Candide submit, so a cancel that landed in between stays canceled.
+      const written = await store.tx(async () => {
+        await store.lockUser(request.userId);
+        const current = await store.findRecoveryRequest(request.id);
+        if (current?.status !== "PASSKEY_PENDING") return { current };
+        return { updated: await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], {
+          status: "REVIEW_PENDING",
+          // The review and the 1 € check get the full wait from here.
+          expiresAt: new Date(Date.now() + RECOVERY.requestTtlHours * 3600_000).toISOString(),
+          zoldenburg: {
+            ...current.zoldenburg,
+            newPasskey: {
+              credentialId,
+              publicKey: reg.key,
+              signCount: reg.signCount,
+              rpId: SECURITY.rpId,
+              attestation,
+              createdAt: new Date().toISOString(),
+            },
+            newOwners,
+            newThreshold: 1,
           },
-          newOwners,
-          newThreshold: 1,
-        },
+        }) };
       });
+      if (!written.updated) {
+        const current = written.current;
+        return res.status(409).json({ ...(current ? starterRecoveryRequest(current) : {}), error: `recovery is ${current?.status ?? "gone"}` });
+      }
+      const updated = written.updated;
       console.log(`RECOVERY: ${request.id} (${updated.zoldenburg?.reference}) awaiting operator review for ${user.id}`);
       res.json(await askView(updated));
     }),

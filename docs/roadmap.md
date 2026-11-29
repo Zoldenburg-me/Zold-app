@@ -26,7 +26,7 @@ an active IBAN and a sent payment in a real browser without help.
 - [ ] `/business` Access screen: security and who approves payments on one
       screen, so a company login never needs `/app`.
 - [ ] Agent-payments brief and scope committed, or dropped.
-- [ ] One full browser run on app.zoldhq.com: signup, passkey, Safe, recovery
+- [x] One full browser run on the Sepolia testnet: signup, passkey, Safe, recovery
       enrolment, Monerium connect, IBAN, a SEPA send, a payment link paid.
 
 ### M2 — First real euro on Base mainnet

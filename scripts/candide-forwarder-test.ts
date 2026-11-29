@@ -34,12 +34,16 @@ process.env.CANDIDE_FORWARDING_ACCOUNT_API_KEY = "test-key";
 process.env.CANDIDE_FORWARDING_CUSTODIAL_WITHDRAWER = WITHDRAWER;
 process.env.CANDIDE_FORWARDING_SOURCE_CHAIN_IDS = "8453,42161";
 
-const { activatePaymentForwarder } = await import("../services/api/src/adapters/candide-forwarder.js");
+const { activatePaymentForwarder, ForwarderCapError, forwardingSalt } = await import("../services/api/src/adapters/candide-forwarder.js");
 
 /** Routes per source chain; a missing key answers `{ routes: [] }`, as testnets do live. */
 let routes: Record<number, { destinationChainId: number; tokens: { destinationAddress: string }[] }[]> = {};
 /** Bridge minimums answered by forwarding_getMinimumAmount; null answers none. */
 let minimums: Record<string, { minAmount: string }> | null = { across: { minAmount: "1000000" }, oft: { minAmount: "500000" } };
+/** What forwarding_getMinimumAmount answers when source and destination are one chain. */
+let sameChainMinimums: Record<string, { minAmount: string }> = {};
+/** A JSON-RPC error account_activateForwardingAddress answers instead of a result. */
+let activationError: { code: number; message: string } | null = null;
 let calls: string[] = [];
 /** What account_activateForwardingAddress answers, and the params it was asked with. */
 let activation: { address: string; active: unknown } = { address: FORWARDER, active: true };
@@ -60,15 +64,18 @@ const server: Server = createServer((req, res) => {
     calls.push(method);
     const p = params[0];
     if (method === "account_activateForwardingAddress") activations.push(p);
+    res.setHeader("content-type", "application/json");
+    if (method === "account_activateForwardingAddress" && activationError) {
+      return res.end(JSON.stringify({ jsonrpc: "2.0", id, error: activationError }));
+    }
     const result =
       method === "forwarding_getRoutes"
         ? { routes: (routes[p.sourceChainId] ?? []).map((r) => ({ sourceChainId: p.sourceChainId, ...r })) }
         : method === "forwarding_getMinimumAmount"
-          ? { bridges: minimums ?? {} }
+          ? { bridges: p.sourceChainId === p.destinationChainId ? sameChainMinimums : (minimums ?? {}) }
         : method === "forwarding_getAddress"
           ? { address: FORWARDER }
           : { ...activation, expiresAt: 2_000_000_000 };
-    res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
   });
 });
@@ -104,6 +111,7 @@ await check("lists every token that arrives as the app's USDC, with the lowest b
   );
   assert.deepEqual(calls, [
     "forwarding_getRoutes",
+    "forwarding_getMinimumAmount",
     "forwarding_getRoutes",
     "forwarding_getMinimumAmount",
     "forwarding_getAddress",
@@ -175,6 +183,36 @@ await check("a changed route or minimum is read again on every activation, never
   const dropped = await activate();
   assert.deepEqual(dropped.accepts.map((t) => t.chainId), [8453], "a source whose route went away is no longer listed");
   assert.deepEqual(dropped.forwarder.sourceChainIds, [8453], "nor monitored");
+});
+
+await check("a same-chain minimum Candide names is listed, so a payer is told the floor", async () => {
+  routes = { 8453: [route(APP_CHAIN, USDC)] };
+  sameChainMinimums = { same_chain: { minAmount: "100000" } };
+  const out = await activate();
+  assert.deepEqual(out.accepts.map((t) => [t.chainId, t.minAmount]), [[8453, "100000"]]);
+  sameChainMinimums = {};
+});
+
+await check("the cap of active addresses is its own error, not an outage to retry", async () => {
+  routes = { 8453: [route(APP_CHAIN, USDC)] };
+  activationError = { code: -32013, message: "active forwarding address limit reached" };
+  await assert.rejects(activate, (e) => e instanceof ForwarderCapError);
+  activationError = { code: -32000, message: "internal" };
+  await assert.rejects(activate, (e) => !(e instanceof ForwarderCapError) && /failed: internal/.test(String(e)));
+  activationError = null;
+});
+
+await check("a page's stored salt wins over the handle, so a rename keeps the address", async () => {
+  routes = { 8453: [route(APP_CHAIN, USDC)] };
+  activations = [];
+  const salt = forwardingSalt("u1", "anna");
+  const renamed = await activatePaymentForwarder({ userId: "u1", handle: "anna2", salt, recipient: SAFE, token: USDC });
+  assert.equal(renamed.forwarder.salt, salt);
+  assert.equal((activations[0] as { salt: string }).salt, salt);
+  await assert.rejects(
+    activatePaymentForwarder({ userId: "u1", handle: "anna", salt: "0x12" as `0x${string}`, recipient: SAFE, token: USDC }),
+    /salt must be 32 bytes/,
+  );
 });
 
 server.close();

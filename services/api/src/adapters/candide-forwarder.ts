@@ -16,7 +16,8 @@ export interface AcceptedToken {
   address: `0x${string}`;
   decimals: number;
   /** Smallest unit. Below it no bridge forwards and the deposit sits in the
-   *  forwarder until it is recovered. Absent on the destination chain. */
+   *  forwarder until it is recovered. Absent only when Candide names no
+   *  same-chain minimum. */
   minAmount?: string;
   feeBps?: number;
 }
@@ -44,6 +45,8 @@ function assertAddress(name: string, value: string): `0x${string}` {
   return value as `0x${string}`;
 }
 
+/** The salt of a page's first activation. A page keeps it when its handle
+ *  changes, so the address payers saved keeps forwarding. */
 export function forwardingSalt(userId: string, handle: string): `0x${string}` {
   return `0x${createHash("sha256").update(`transf:payment-page:${userId}:${handle}`).digest("hex")}`;
 }
@@ -68,8 +71,9 @@ async function forwardingRpc<T>(
     body: JSON.stringify({ jsonrpc: "2.0", id: Date.now(), method, params: [params] }),
   });
   const body: any = await res.json().catch(() => null);
-  if (!res.ok || body?.error) {
-    const msg = redactedMessage(body?.error?.message ?? body?.error ?? `${res.status} ${res.statusText}`);
+  if (!res.ok || body?.error || body === null) {
+    if (body?.error?.code === ADDRESS_CAP_CODE) throw new ForwarderCapError();
+    const msg = redactedMessage(body?.error?.message ?? body?.error ?? `${res.status} ${res.statusText}${body === null ? " (no JSON body)" : ""}`);
     throw new Error(`Candide forwarding ${method} failed: ${String(msg).slice(0, 240)}`);
   }
   return body.result as T;
@@ -99,19 +103,20 @@ async function acceptedTokens(sourceChainIds: number[], token: `0x${string}`): P
     const route = routes?.find((r) => r.destinationChainId === CHAIN_ID);
     for (const t of route?.tokens ?? []) {
       if (t.destinationAddress?.toLowerCase() !== token.toLowerCase() || !addressRe.test(t.address)) continue;
-      let minAmount: string | undefined;
-      if (sourceChainId !== CHAIN_ID) {
-        const { bridges } = await forwardingRpc<{ bridges?: Record<string, { minAmount?: string }> }>(
-          "forwarding_getMinimumAmount",
-          { sourceChainId, destinationChainId: CHAIN_ID, token: t.address },
-        );
-        const mins = Object.values(bridges ?? {})
-          .map((b) => b?.minAmount)
-          .filter((m): m is string => typeof m === "string" && /^\d+$/.test(m))
-          .map((m) => BigInt(m));
-        if (!mins.length) throw new Error(`Candide gave no minimum for ${t.symbol} from chain ${sourceChainId}`);
-        minAmount = mins.reduce((a, b) => (b < a ? b : a)).toString();
+      // A same-chain forward has a minimum too (Candide's `same_chain`
+      // bridge); only there may Candide name none.
+      const { bridges } = await forwardingRpc<{ bridges?: Record<string, { minAmount?: string }> }>(
+        "forwarding_getMinimumAmount",
+        { sourceChainId, destinationChainId: CHAIN_ID, token: t.address },
+      );
+      const mins = Object.values(bridges ?? {})
+        .map((b) => b?.minAmount)
+        .filter((m): m is string => typeof m === "string" && /^\d+$/.test(m))
+        .map((m) => BigInt(m));
+      if (!mins.length && sourceChainId !== CHAIN_ID) {
+        throw new Error(`Candide gave no minimum for ${t.symbol} from chain ${sourceChainId}`);
       }
+      const minAmount = mins.length ? mins.reduce((a, b) => (b < a ? b : a)).toString() : undefined;
       accepts.push({
         chainId: sourceChainId,
         ...(route?.sourceChainName ? { chainName: route.sourceChainName } : {}),
@@ -127,6 +132,19 @@ async function acceptedTokens(sourceChainIds: number[], token: `0x${string}`): P
     throw new Error(`Candide has no route that delivers ${token} on chain ${CHAIN_ID}`);
   }
   return accepts;
+}
+
+/** Candide's JSON-RPC code for an account at its cap of active forwarding
+ *  addresses (500). Renewing an address already active does not count. */
+const ADDRESS_CAP_CODE = -32013;
+
+/** No new forwarding address can be activated until one lapses: not an
+ *  outage to retry, an operator's limit to raise with Candide. */
+export class ForwarderCapError extends Error {
+  constructor() {
+    super("Candide refused the activation: the account is at its cap of active forwarding addresses");
+    this.name = "ForwarderCapError";
+  }
 }
 
 /** Candide answered, and said this address is not active: a definite answer
@@ -149,12 +167,15 @@ export class ForwarderInactiveError extends Error {
 export async function activatePaymentForwarder(params: {
   userId: string;
   handle: string;
+  /** The page's stored salt, kept across a handle change. */
+  salt?: `0x${string}`;
   recipient: `0x${string}`;
   /** Destination-chain token every source route must deliver (the app's USDC). */
   token: `0x${string}`;
 }): Promise<PaymentForwarderActivation> {
   const recipient = assertAddress("recipient", params.recipient);
-  const salt = forwardingSalt(params.userId, params.handle);
+  if (params.salt !== undefined && !/^0x[0-9a-fA-F]{64}$/.test(params.salt)) throw new Error("salt must be 32 bytes of hex");
+  const salt = params.salt ?? forwardingSalt(params.userId, params.handle);
   const now = new Date().toISOString();
 
   // Candide routes only to Circle's USDC, so the staging dollar (zUSD) is

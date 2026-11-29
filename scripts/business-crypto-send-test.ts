@@ -366,6 +366,24 @@ try {
     }
   });
 
+  await t("an edit may not point a line at another invoice; one that drops its invoice frees it", async () => {
+    const { inv, draft } = await paidInvoice("EUR");
+    const other = await paidInvoice("EUR");
+    await call("POST", `/orgs/org_1/drafts/${other.draft.id}/cancel`, "u_owner");
+    const [l] = draft.lines;
+    const line = (extra: object) => ({ id: l.id, contactId: l.contactId, destination: l.destination, asset: l.asset, amount: l.amount, ...extra });
+    const stray = await call("PATCH", `/orgs/org_1/drafts/${draft.id}`, "u_owner", { lines: [line({ invoiceId: other.inv })] });
+    assert.equal(stray.status, 422, JSON.stringify(stray.data));
+    assert.equal(stray.data.code, "INVOICE_NOT_THIS_RUN");
+    assert.equal((await store.findInvoice(other.inv))!.state, "SUBMITTED");
+    const dropped = await call("PATCH", `/orgs/org_1/drafts/${draft.id}`, "u_owner", { lines: [line({})] });
+    assert.equal(dropped.status, 200, JSON.stringify(dropped.data));
+    const freed = (await store.findInvoice(inv))!;
+    assert.equal(freed.state, "SUBMITTED", "not stuck PAYING behind a run that no longer pays it");
+    assert.equal(freed.payment?.draftId, undefined);
+    await call("POST", `/orgs/org_1/drafts/${draft.id}/cancel`, "u_owner");
+  });
+
   await t("a run edited to pay less, or elsewhere, than its invoice bills is refused before review", async () => {
     for (const edit of [{ amount: "9.00" }, { amount: "10.000001" }, { asset: "USDC" }, { destination: { kind: "wallet", chainId: 31337, address: MALLORY, displayName: "Alice Studio" } }]) {
       const { inv, draft } = await paidInvoice("EUR");
@@ -394,10 +412,8 @@ try {
     assert.equal((await listed()).state, "SUBMITTED");
     // A second run stamped with the freed invoice's id is not its payment.
     const d = await call("POST", "/orgs/org_1/drafts", "u_owner", { source: { kind: "account", accountId: "acc_1" }, lines: [walletLine({ invoiceId: inv, amount: "10.00" })] });
-    const s = await call("POST", `/orgs/org_1/drafts/${d.data.draft.id}/submit`, "u_owner");
-    assert.equal(s.status, 422, JSON.stringify(s.data));
-    assert.match(s.data.error, /no longer pays its invoice/);
-    await call("POST", `/orgs/org_1/drafts/${d.data.draft.id}/cancel`, "u_owner");
+    assert.equal(d.status, 422, JSON.stringify(d.data));
+    assert.equal(d.data.code, "INVOICE_NOT_THIS_RUN");
   });
 
   await t("an expired approval reads FAILED, cannot be submitted, and the run says so", async () => {

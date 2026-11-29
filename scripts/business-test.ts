@@ -147,6 +147,11 @@ check("an invitation seat needs a PROVEN email, not the one typed at signup", ()
   assert.equal(emailIsProven(withChannels(ch("sms", "cfo@example.com", "2026-09-24T00:00:00Z")), "cfo@example.com"), false);
   assert.equal(emailIsProven(withChannels(ch("email", "me@example.com", "2026-09-24T00:00:00Z")), "cfo@example.com"), false);
   assert.equal(emailIsProven(withChannels(ch("email", "", "2026-09-24T00:00:00Z")), ""), false);
+  // Zold's own email code proves the account's current email, and only that one.
+  assert.equal(emailIsProven({ email: "cfo@example.com", emailVerifiedAt: "2026-09-24T00:00:00Z" }, " CFO@example.com"), true);
+  assert.equal(emailIsProven({ email: "cfo@example.com" }, "cfo@example.com"), false);
+  assert.equal(emailIsProven({ email: "me@example.com", emailVerifiedAt: "2026-09-24T00:00:00Z" }, "cfo@example.com"), false);
+  assert.equal(emailIsProven({ email: "", emailVerifiedAt: "2026-09-24T00:00:00Z" }, ""), false);
 });
 
 console.log("\nLocal accounts");

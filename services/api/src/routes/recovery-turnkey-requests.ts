@@ -25,11 +25,11 @@
  * on chain is cancelled with the passkey (routes/recovery-candide.ts).
  */
 import express from "express";
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { SECURITY } from "../config.js";
 import { store, type RecoveryRequest, type User } from "../store.js";
 import { describeError, redactedMessage } from "../http/log-cause.js";
-import { publicRecoveryRequest } from "../recovery.js";
+import { hashSecret, presentedSecret, publicRecoveryRequest, secretMatchesHash } from "../recovery.js";
 import {
   acceptTurnkeySignature,
   ownerWasAlerted,
@@ -71,18 +71,7 @@ const MAX_OPEN = 5;
 export const TURNKEY_REQUEST_TTL_MS = 3600_000;
 
 const OPEN = ["PASSKEY_PENDING", "REVIEW_PENDING", "GRACE_PERIOD", "RELAYING"];
-const hashSecret = (s: string) => createHash("sha256").update(s).digest("hex");
-const presentedSecret = (req: express.Request): string => {
-  const h = req.get("x-recovery-secret");
-  return typeof h === "string" && h ? h : typeof req.body?.recoverySecret === "string" ? req.body.recoverySecret : "";
-};
-function secretMatches(r: RecoveryRequest, secret: string): boolean {
-  const want = r.turnkey?.accessHash;
-  if (!want || !secret) return false;
-  const a = Buffer.from(hashSecret(secret), "hex");
-  const b = Buffer.from(want, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const secretMatches = (r: RecoveryRequest, secret: string) => secretMatchesHash(r.turnkey?.accessHash, secret);
 
 /**
  * A request as its secret's holder sees it. Whoever knows the email can start
@@ -194,33 +183,40 @@ export function createTurnkeyRecoveryRouter({
       const secret = open ? undefined : randomBytes(32).toString("base64url");
       let request = open;
       if (!request) {
-        // Read again after the await: a start racing this one is counted.
-        const waiting = (await liveTurnkeyRequests(user.id))
-          .filter((r) => r.status !== "GRACE_PERIOD" && r.status !== "RELAYING")
-          .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
-        if (waiting.length >= MAX_OPEN) {
-          const spare = waiting.find((r) => r.status === "PASSKEY_PENDING");
-          if (!spare) {
-            return res.status(429).json({ error: "too many recoveries of this account are waiting — try again in an hour", code: "TOO_MANY_RECOVERIES" });
+        // Counted, evicted and added under the user lock, as the Zoldenburg
+        // start: two starts at once cannot both pass MAX_OPEN, and the spare
+        // is expired only while it still has no passkey.
+        const added = await store.tx(async () => {
+          await store.lockUser(user.id);
+          const waiting = (await liveTurnkeyRequests(user.id))
+            .filter((r) => r.status !== "GRACE_PERIOD" && r.status !== "RELAYING")
+            .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+          if (waiting.length >= MAX_OPEN) {
+            const spare = waiting.find((r) => r.status === "PASSKEY_PENDING");
+            if (!spare || !(await store.updateRecoveryRequestFrom(spare.id, ["PASSKEY_PENDING"], { status: "EXPIRED" }))) return undefined;
           }
-          await store.updateRecoveryRequest(spare.id, { status: "EXPIRED" });
+          const now = new Date();
+          const fresh: RecoveryRequest = {
+            id: randomUUID(),
+            userId: user.id,
+            safeAddress: plan.address,
+            mode: "turnkey",
+            status: "PASSKEY_PENDING",
+            requestedAt: now.toISOString(),
+            expiresAt: new Date(now.getTime() + TURNKEY_REQUEST_TTL_MS).toISOString(),
+            recoveryDelayHours: Math.max(1, Math.round((recoveryGracePeriodSeconds(moduleAddress) ?? 0) / 3600)),
+            guardianAddress: guardian.address,
+            recoveryModuleAddress: moduleAddress,
+            factors: { kyc: "pending", otp: "pending", liveness: "pending", manualReview: "pending" },
+            turnkey: { accessHash: hashSecret(secret!), guardianSubOrgId: guardian.turnkeySubOrgId },
+          };
+          await store.addRecoveryRequest(fresh);
+          return fresh;
+        });
+        if (!added) {
+          return res.status(429).json({ error: "too many recoveries of this account are waiting — try again in an hour", code: "TOO_MANY_RECOVERIES" });
         }
-        const now = new Date();
-        request = {
-          id: randomUUID(),
-          userId: user.id,
-          safeAddress: plan.address,
-          mode: "turnkey",
-          status: "PASSKEY_PENDING",
-          requestedAt: now.toISOString(),
-          expiresAt: new Date(now.getTime() + TURNKEY_REQUEST_TTL_MS).toISOString(),
-          recoveryDelayHours: Math.max(1, Math.round((recoveryGracePeriodSeconds(moduleAddress) ?? 0) / 3600)),
-          guardianAddress: guardian.address,
-          recoveryModuleAddress: moduleAddress,
-          factors: { kyc: "pending", otp: "pending", liveness: "pending", manualReview: "pending" },
-          turnkey: { accessHash: hashSecret(secret!), guardianSubOrgId: guardian.turnkeySubOrgId },
-        };
-        await store.addRecoveryRequest(request);
+        request = added;
         console.log(`RECOVERY: ${request.id} started for ${user.id} with its Turnkey guardian`);
       }
       const out: Record<string, unknown> = {
@@ -259,17 +255,28 @@ export function createTurnkeyRecoveryRouter({
       if (reg.key.alg !== "ES256") return res.status(400).json({ error: "the new passkey must be a P-256 (ES256) credential to own a Safe" });
       const owner = webauthnOwnerFromJwk(reg.key.jwk);
       if (!owner) return res.status(400).json({ error: "could not read the new passkey's public key" });
-      const updated = await store.updateRecoveryRequest(request.id, {
-        status: "REVIEW_PENDING",
-        turnkey: {
-          ...request.turnkey,
-          newPasskey: { credentialId, publicKey: reg.key, signCount: reg.signCount, rpId: SECURITY.rpId, attestation, createdAt: new Date().toISOString() },
-          // The new passkey becomes the ONLY owner.
-          newOwners: [passkeyAccountAddress(owner)],
-          newThreshold: 1,
-        },
+      // Canceled or evicted since the read above: record nothing (one
+      // transaction under the user lock, as the Candide submit).
+      const written = await store.tx(async () => {
+        await store.lockUser(request.userId);
+        const current = await store.findRecoveryRequest(request.id);
+        if (current?.status !== "PASSKEY_PENDING") return { current };
+        return { updated: await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], {
+          status: "REVIEW_PENDING",
+          turnkey: {
+            ...current.turnkey!,
+            newPasskey: { credentialId, publicKey: reg.key, signCount: reg.signCount, rpId: SECURITY.rpId, attestation, createdAt: new Date().toISOString() },
+            // The new passkey becomes the ONLY owner.
+            newOwners: [passkeyAccountAddress(owner)],
+            newThreshold: 1,
+          },
+        }) };
       });
-      res.json(heldView(updated));
+      if (!written.updated) {
+        const current = written.current;
+        return res.status(409).json({ ...(current ? heldView(current) : {}), error: `recovery is ${current?.status ?? "gone"}` });
+      }
+      res.json(heldView(written.updated));
     }),
   );
 

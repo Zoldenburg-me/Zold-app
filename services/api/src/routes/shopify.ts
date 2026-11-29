@@ -377,7 +377,7 @@ export function createShopifyRouter(requireSession: SessionResolver): express.Ro
       const shops = new Set(connections.map((c) => c.shop));
       const base = baseUrlFor(req);
       // A linked shop's requests are listed by the merchant-links route.
-      const requests = (await newestShopifyRequests((r) => !r.source.linkId && Boolean(r.source.shop && shops.has(r.source.shop))))
+      const requests = (await newestShopifyRequests((r) => r.orgId === ctx.org.id && !r.source.linkId && Boolean(r.source.shop && shops.has(r.source.shop))))
         .map((r) => shopifyRequestRow(r, base));
       res.json({
         ...shopifyAvailable(),
@@ -876,5 +876,3 @@ export function createShopifyRouter(requireSession: SessionResolver): express.Ro
 
   return router;
 }
-
-export { ShopifyApiError };

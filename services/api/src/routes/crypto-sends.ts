@@ -115,7 +115,7 @@ async function recipient(
 export async function pageAddressTakes(address: `0x${string}`, name?: string, now = Date.now()): Promise<`0x${string}`[] | undefined> {
   const a = address.toLowerCase();
   const isSafeOf = (u: User) => [u.address, u.passkeySafe?.address].some((x) => x?.toLowerCase() === a);
-  const owner = (await store.list("users")).find((u) => u.paymentPage?.depositAddress?.toLowerCase() === a);
+  const owner = await store.findUserByDepositAddress(a);
   if (owner) {
     // A page without forwarding uses the Safe itself, which takes anything.
     if (isSafeOf(owner)) return undefined;
@@ -126,7 +126,7 @@ export async function pageAddressTakes(address: `0x${string}`, name?: string, no
     return (page.supportedTokens ?? []).filter((t) => t.chainId === CHAIN_ID).map((t) => t.address);
   }
   const ours = ENS_GATEWAY.enabled && !!name && name.endsWith(`.${ENS_GATEWAY.parent}`);
-  if (ours && !(await store.list("users")).some(isSafeOf)) return [];
+  if (ours && !(await store.findUserBySafeAddress(a))) return [];
   return undefined;
 }
 
@@ -588,6 +588,8 @@ export function createCryptoSendsRouter({ requireUserSession, ...deps }: CryptoS
         return res.status(503).json({ error: SCREENING_DOWN_ERROR, code: "SCREENING_UNAVAILABLE" });
       }
       const claim = await store.tx(async () => {
+        // The user row first, as store.deleteUser takes it (routes/transfers.ts).
+        if (!(await store.lockUser(send.userId))) return "gone" as const;
         // A payment run's payee is a saved contact and its signer the member
         // whose Safe backs the account. Checked in one transaction with the
         // claim, so an address-book edit cannot land in between.
@@ -627,6 +629,7 @@ export function createCryptoSendsRouter({ requireUserSession, ...deps }: CryptoS
         await store.dropPendingExecution("cryptoSend", send.id);
         return "claimed" as const;
       });
+      if (claim === "gone") return res.status(404).json({ error: "user not found" });
       if (claim !== "claimed") return;
       let op: Awaited<ReturnType<typeof submitPasskeySafeOperationWithReceipt>>;
       try {

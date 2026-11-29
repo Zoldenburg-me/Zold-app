@@ -88,6 +88,22 @@ const invoiceOf = async (orgId: string, invoiceId: string) => {
   return found?.orgId === orgId ? found : undefined;
 };
 
+/**
+ * A line names an invoice only when this run is that invoice's payment: Pay
+ * on the invoice (invoices.ts startInvoicePayment) set it PAYING for this
+ * draft. Otherwise the invoice's number would ride a payment the invoice never
+ * learns of, and it could be paid a second time. A new draft pays none yet.
+ */
+async function strayInvoiceLine(orgId: string, draftId: string | undefined, lines: { invoiceId?: string }[]): Promise<boolean> {
+  for (const l of lines) {
+    if (!l.invoiceId) continue;
+    const inv = await invoiceOf(orgId, l.invoiceId);
+    if (!draftId || inv?.state !== "PAYING" || inv.payment?.draftId !== draftId) return true;
+  }
+  return false;
+}
+const STRAY_INVOICE = { error: "A line can only pay an invoice from Pay on that invoice, under Invoices. Nothing was saved.", code: "INVOICE_NOT_THIS_RUN" };
+
 export async function walletRunProblem(draft: DraftPayment): Promise<string | undefined> {
   if (!draft.lines.some((l) => l.destination.kind === "wallet")) return undefined;
   const [line] = draft.lines;
@@ -177,6 +193,7 @@ export function createDraftRoutes(
         }));
         if (!lines.length) return res.status(400).json({ error: "A draft needs at least one line." });
         assertOneLinePerInvoice(lines);
+        if (await strayInvoiceLine(ctx.org.id, undefined, lines)) return res.status(422).json(STRAY_INVOICE);
         const runProblem = await bankRunProblem(source, lines.length);
         if (runProblem) return res.status(422).json({ error: `${runProblem} Nothing was saved.`, code: "ONE_PAYEE_PER_RUN" });
 
@@ -230,6 +247,7 @@ export function createDraftRoutes(
           ...validateLine(l, typeof l?.contactId === "string" ? contacts.get(l.contactId) : undefined),
         }));
         assertOneLinePerInvoice(lines);
+        if (await strayInvoiceLine(ctx.org.id, draft.id, lines)) return res.status(422).json(STRAY_INVOICE);
         // Written only over the row this edit read: an execute claim, a cancel
         // or another edit landing meanwhile refuses it.
         const updated = await store.updateDraftFrom(draft.id, {
@@ -252,6 +270,8 @@ export function createDraftRoutes(
           activity: activity(ctx.member.id, "edited", ["PENDING_REVIEW", "REVIEWED"].includes(draft.state) ? `was ${draft.state}; review starts again` : undefined),
         });
         if (!updated) return res.status(409).json(DRAFT_CHANGED);
+        // An invoice this run no longer names waits for payment again.
+        await releaseInvoicesOf(draft.id, new Set(lines.flatMap((l: { invoiceId?: string }) => (l.invoiceId ? [l.invoiceId] : []))));
         res.json({ draft: updated, totals: totalsByAsset(updated) });
       } catch (err) {
         if (badRequest(res, err)) return;
@@ -799,10 +819,11 @@ export function createDraftRoutes(
       // A line that pays an invoice carries the supplier's invoice number as
       // the remittance text — the one string their bookkeeping matches on.
       // A line's invoiceId arrived in a request body, so it is only honoured
-      // for an invoice of THIS org — otherwise a member could stamp another
-      // org's invoice number on a transfer, or overwrite its payment link.
+      // for an invoice of THIS org that this run is paying — otherwise a
+      // member could stamp another invoice's number on a transfer, or
+      // overwrite its payment link.
       const found = plan.invoiceId ? (await store.findInvoice(plan.invoiceId)) : undefined;
-      const invoice = found && found.orgId === ctx.org.id ? found : undefined;
+      const invoice = found && found.orgId === ctx.org.id && found.state === "PAYING" && found.payment?.draftId === claimed.id ? found : undefined;
       let built;
       try {
         const quote = await createQuote(user.id, { rail: "sepa", sendEur: plan.sendEur });
