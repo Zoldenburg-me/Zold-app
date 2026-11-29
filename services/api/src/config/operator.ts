@@ -58,7 +58,7 @@ if (explicitAdminOrigin) {
   try {
     u = new URL(explicitAdminOrigin);
   } catch {
-    throw new Error("ADMIN_ORIGIN must be an origin such as https://admin.zoldhq.com");
+    throw new Error("ADMIN_ORIGIN must be an origin such as https://ops.zoldhq.com");
   }
   if (u.origin !== explicitAdminOrigin) throw new Error("ADMIN_ORIGIN must be an origin only: scheme, host and port, no path");
   // The host policy compares against the Host header with its dot stripped: a dotted origin would match nothing.

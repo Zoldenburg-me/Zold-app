@@ -56,6 +56,7 @@ All in the Cloudflare account that holds the zoldhq.com zone; `cf` needs
 | The site | Pages project `zoldhq` (`zoldhq.pages.dev`), custom domain `zoldhq.com`, apex CNAME to `zoldhq.pages.dev` (proxied) |
 | www.zoldhq.com | 301 to `https://zoldhq.com/<path>?<query>` |
 | admin.zoldhq.com | 301 to `https://ops.zoldhq.com/` |
+| ops.zoldhq.com | mainnet's operator dashboard behind Access (`ADMIN_ORIGIN`, the RP ID of operator passkeys); admin.app.zoldhq.com and app.zoldhq.com/admin redirect there |
 | test.zoldhq.com | the zone's own redirect rule to `https://zoldhq.com/app`, then on to the app |
 | app.zoldhq.com | the Oracle host, `/etc/zold/mainnet.env` has `TRANSF_WEBSITE_URL="https://zoldhq.com"` |
 
