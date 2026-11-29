@@ -28,6 +28,13 @@ if (process.argv.slice(2).some((a) => /^--(name|email)\b/.test(a))) {
   process.exit(2);
 }
 
+// Without the deployment's ADMIN_ORIGIN the link would name the wrong host,
+// and the enrolment file likely lands beside a store the API does not read.
+if (OPERATOR.hardened && !OPERATOR.adminOriginExplicit) {
+  console.error("operator:enrol needs the deployment's environment: set ADMIN_ORIGIN (and TRANSF_DB_PATH) as the API has them");
+  process.exit(2);
+}
+
 let lines: AsyncIterator<string> | undefined;
 let rl: ReturnType<typeof createInterface> | undefined;
 const ask = async (envName: string, question: string) => {

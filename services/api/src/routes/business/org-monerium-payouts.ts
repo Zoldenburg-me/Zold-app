@@ -49,7 +49,7 @@ import { OrgSafePlanRefusal, orgSafePlan } from "../../domain/org-safe-plan.js";
 import { assertReadableSafeState } from "../../domain/safe-op-queue.js";
 import { moneriumIbanList } from "../../domain/monerium-profile.js";
 import type { Account, CompanyBankPayout, Organisation } from "../../domain/types.js";
-import { MoneriumAccessError, MoneriumApiError, MoneriumTokenError, isMoneriumOrderId } from "../../adapters/monerium-client.js";
+import { MoneriumAccessError, MoneriumApiError, MoneriumTokenError, counterpartOf, isMoneriumOrderId } from "../../adapters/monerium-client.js";
 import { redactedMessage } from "../../http/log-cause.js";
 import { REDEEM_WINDOW_SEC, SEPA_REMITTANCE_MAX, moneriumAmountString, moneriumRedeemMessage, paymentMemo, redeemMessageStale } from "../../sepa.js";
 import { store } from "../../store.js";
@@ -155,20 +155,6 @@ function inputOf(body: unknown): PayoutInput {
     if (!reference) reference = undefined;
   }
   return { amountEur, recipientName, recipientIban, ...(reference ? { reference } : {}) };
-}
-
-/** Monerium's counterpart details. The country is the IBAN's, and the name is
- *  split as the personal rail does; a company name still reaches the payee. */
-export function counterpartOf(recipientName: string, recipientIban: string) {
-  const words = recipientName.split(/\s+/).filter(Boolean);
-  return {
-    identifier: { standard: "iban" as const, iban: recipientIban },
-    details: {
-      firstName: words.slice(0, -1).join(" ") || words[0],
-      lastName: words.length > 1 ? words[words.length - 1] : words[0],
-      country: recipientIban.slice(0, 2),
-    },
-  };
 }
 
 /** One approval waiting for its owner's passkey. */

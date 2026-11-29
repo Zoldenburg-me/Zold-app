@@ -6,9 +6,10 @@
  * drafts.create, approve = drafts.review, queue = transfers.queue, sign =
  * transfers.sign, categorise = ledger.categorise + coa.manage + reports.run,
  * invoices = invoices.manage, contacts = contacts.manage, wallets / members /
- * accounts = wallets.manage / members.invite + update / accounts.open.
+ * accounts = wallets.manage / members.invite + update / accounts.open,
+ * profile = org.update.
  * scripts/role-table-test.ts checks both tables against the server's. */
-const ADMIN_CAN = { propose: true, approve: true, queue: true, sign: true, categorise: true, wallets: true, invoices: true, contacts: true, members: true, accounts: true };
+const ADMIN_CAN = { propose: true, approve: true, queue: true, sign: true, categorise: true, wallets: true, invoices: true, contacts: true, members: true, accounts: true, profile: true };
 export const ROLE_CAN = {
   owner: ADMIN_CAN,
   admin: ADMIN_CAN,

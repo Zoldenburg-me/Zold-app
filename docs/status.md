@@ -8,6 +8,12 @@ Say this plainly rather than letting the surface imply otherwise:
   Access; technical-architecture §18.1). Its operator keys are not yet keys held for
   real customers. Monerium production issues the owner's IBAN on their own
   production API keys (client credentials, not OAuth).
+- **The full testnet path has run in a real browser on zoldhq.com** (Base
+  Sepolia, Monerium sandbox), several times, by the owner and two other
+  testers: signup, passkey, Safe deployed, recovery enrolment, Monerium
+  connect, IBAN issued, a SEPA send, and a payment link paid. This is the
+  owner's statement (recorded 2026-11-28); the run dates, the build each
+  ran on and the accounts used are not recorded here.
 - **One SEPA round in and out has run on mainnet, for the owner only.**
   The bank transfer in (€1,087) and the SEPA payout out (€1,000) are the
   owner's statement; the mints and the burn are read back on chain
@@ -252,7 +258,7 @@ Say this plainly rather than letting the surface imply otherwise:
   address, and it reached the earlier owner Safe (the conversion above spent it there).
   No forward from another chain has run, and the minimums and TTL renewal
   run only against a stub (`forwarder:test`, `paylinks:test`). Candide routes
-  nothing on testnets, so zoldhq.com's payment pages show the Safe itself.
+  nothing on testnets, so a testnet deployment's payment pages show the Safe itself.
 - **Importing an existing Safe** (`routes/safe-import.ts`,
   `npm run safe:import-tx`) has run only on Base Sepolia, with a throwaway
   EOA and a software P-256 key standing in for the passkey (2026-09-30, two
@@ -330,8 +336,18 @@ Say this plainly rather than letting the surface imply otherwise:
 - **No corrected invoice has been issued outside the test suite.** `POST
   /api/orgs/:org/invoices/:id/correct` (routes/business/invoicing.ts) has run
   only in `scripts/invoice-correction-test.ts`: no customer has received one,
-  no tax adviser has read the printed reference, and no payment has yet
-  settled a correction through a replaced invoice's number or deposit.
+  no tax adviser has read the printed reference or judged which recipient
+  changes a correction may carry, no payment has yet settled a correction
+  through a replaced invoice's number or deposit. The editor's correction
+  mode was clicked through once on the local preview stack (chain 31337,
+  VIES unreachable): name, street and description changed, the Pay link
+  carried over, a changed total refused.
+- **No invoice with a logo has reached a customer.** The logo
+  (`domain/invoice-logo.ts`, set in Invoicing profile) has run in
+  `scripts/invoice-logo-test.ts` and once on the local preview stack: a PNG
+  uploaded through the settings card, scaled in the browser, and printed on
+  the invoice link. Print/PDF output from a real browser print dialog has not
+  been checked.
 - **Invoices made from wallet receipts have run only against local hardhat**
   (2026-10-03: a payer rule saved, one EURe receipt of €300.00 collected into
   a draft, two unlisted-token receipts listed as not included, and the draft
@@ -366,13 +382,13 @@ Say this plainly rather than letting the surface imply otherwise:
 - **PWA install on iOS is untested**: a home-screen web app may get storage
   separate from Safari, and the device key lives in localStorage — onboarding in
   Safari then installing could strand an account.
-- **Mainnet runs the Postgres store; testnet runs the JSON store.**
+- **Mainnet runs the Postgres store; no testnet runs.**
   app.zoldhq.com runs on the Oracle host on Postgres 17
   (`STORE_BACKEND=postgres`, `docs/oracle-host.md`), imported from its
   db.json: the pre-import report on that file found nothing blocking, and
   every collection's count and hash matched on import. The smoke after the
-  import moved no money. zoldhq.com still runs the JSON store on its Akash
-  lease; its report, cluster and import have not run. The schema has no
+  import moved no money. zoldhq.com is the static website and has no store.
+  The schema has no
   foreign keys. `pg-export` (the rollback) has run only on fixtures and in
   `check:pg`. Mainnet's cluster has a full backup in both repositories (OCI
   Frankfurt and Cloudflare R2) and daily dumps; each alert has fired once and

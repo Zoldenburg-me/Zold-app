@@ -1,7 +1,8 @@
-# Internal test round — zoldhq.com
+# Internal test round
 
-The checklist human testers work through on zoldhq.com (Base Sepolia +
-Monerium sandbox, dollar = zUSD). Testers tick checks and file bugs on the
+The checklist human testers work through on a test deployment (Base Sepolia +
+Monerium sandbox, dollar = zUSD). None runs now: zoldhq.com is the static
+website. Testers tick checks and file bugs on the
 shared tracker, not here (ask the owner for access). This file holds the
 same checks; change both together.
 

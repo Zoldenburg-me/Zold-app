@@ -30,6 +30,7 @@ import { cachedVatCheck, checkVatId } from "../../adapters/vies.js";
 import { ibanChecksumValid, normaliseIban } from "../../domain/contacts.js";
 import type { Organisation } from "../../domain/types.js";
 import { correctable, correctionBody, issueOutgoing } from "./issue-outgoing.js";
+import { LOGO_MAX_KEPT, logoFrom } from "../../domain/invoice-logo.js";
 import { openLinkFor, payLinkForInvoice } from "./invoice-pay-link.js";
 import { baseUrlFor } from "../payment-requests.js";
 import { requireCapability, requirePermission, type OrgContext } from "../org-context.js";
@@ -47,9 +48,29 @@ export interface OrgRoutes {
   ctxOf: (req: express.Request, res: express.Response) => Promise<OrgContext | undefined>;
 }
 
+class LogoCapReached extends Error {}
+
+/** The profile as the settings screen reads it: the current logo as an
+ *  image, not every logo the org has kept for its issued invoices. */
+function printedLogo(inv: NonNullable<Organisation["invoicing"]>) {
+  const { logos, ...rest } = inv;
+  return { ...rest, ...(inv.logoId && logos?.[inv.logoId] ? { logo: logos[inv.logoId] } : {}) };
+}
+
 export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
   const { ctxOf } = deps;
   const r = express.Router();
+
+  /** Every logo the org keeps, for choosing one again: re-uploading it would
+   *  be re-encoded by the browser into a new id. org.update, who may set one. */
+  r.get("/:orgId/invoicing/logos", async (req, res) => {
+    const ctx = await ctxOf(req, res);
+    if (!ctx) return;
+    if (!requireCapability(ctx, res, "invoices")) return;
+    if (!requirePermission(ctx, res, "org.update")) return;
+    const inv = ctx.org.invoicing ?? {};
+    res.json({ current: inv.logoId ?? null, logos: Object.entries(inv.logos ?? {}).map(([id, logo]) => ({ id, logo })) });
+  });
 
   r.get("/:orgId/invoicing/profile", async (req, res) => {
     const ctx = await ctxOf(req, res);
@@ -62,7 +83,7 @@ export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
     const custom = customReasonsOf(ctx.org);
     res.json({
       profile: {
-        ...inv,
+        ...printedLogo(inv),
         display: { ...DEFAULT_DISPLAY, ...(inv.display ?? {}) },
         numberSeries: seriesOf(ctx.org),
         language: languageOf(ctx.org),
@@ -159,6 +180,31 @@ export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
       ("footerNote" in next && next.footerNote !== (stored?.footerNote ?? undefined)) ||
       ("customFields" in next && JSON.stringify(next.customFields) !== JSON.stringify(stored?.customFields ?? []));
     if (printsChanged && !requirePermission(ctx, res, "org.update")) return;
+    // The logo is printed beside who issues the invoice: org.update, like the
+    // footer. null takes it off new invoices; issued ones keep theirs.
+    // Who may is asked first: a member without it learns nothing from a 400.
+    if ((b.logo !== undefined || (b.logoId !== undefined && b.logoId !== stored?.logoId)) && !requirePermission(ctx, res, "org.update")) return;
+    let logo: { id: string; dataUrl: string } | undefined;
+    if (b.logo !== undefined && b.logoId !== undefined) return res.status(400).json({ error: "Send either a logo or the logoId of one kept, not both.", field: "logo" });
+    if (b.logo === null) next.logoId = undefined;
+    else if (b.logoId !== undefined) {
+      // One the org already keeps, chosen again.
+      if (typeof b.logoId !== "string" || !stored?.logos || !Object.hasOwn(stored.logos, b.logoId)) return res.status(400).json({ error: "That logo is not one this organisation keeps.", field: "logoId" });
+      next.logoId = b.logoId;
+    } else if (b.logo !== undefined) {
+      const checked = logoFrom(b.logo);
+      if (!checked.ok) return res.status(400).json({ error: checked.error, field: "logo" });
+      logo = checked;
+      next.logoId = checked.id;
+    }
+    // No logo is ever deleted: an issued invoice prints its logo from this
+    // map, and deciding "no invoice uses it" races an issue in flight. The
+    // count is bounded instead (checked again on the locked row below); one
+    // already kept can always be chosen again.
+    const overCap = (logos: Record<string, string> | undefined) =>
+      !!logo && !logos?.[logo.id] && Object.keys(logos ?? {}).length >= LOGO_MAX_KEPT;
+    const capRefusal = () => res.status(409).json({ error: `Zold keeps every logo you upload, so issued invoices never lose theirs, and this organisation has ${LOGO_MAX_KEPT}. Choose one of those under Logos used before, or contact support to raise the limit.`, field: "logo" });
+    if (overCap(stored?.logos)) return capRefusal();
     if (typeof b.paymentTermsDays === "number" && b.paymentTermsDays >= 0) {
       next.paymentTermsDays = Math.round(b.paymentTermsDays);
     }
@@ -226,13 +272,27 @@ export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
       }
     }
 
-    const org = await store.patchOrgSub(ctx.org.id, "invoicing", (cur) => ({ ...(cur ?? {}), ...next }), {
-      ...(clearsSignupTaxId(identity.patch) ? { taxId: undefined } : {}),
-    });
+    let org: Organisation;
+    try {
+      org = await store.patchOrgSub(ctx.org.id, "invoicing", (cur) => {
+        if (overCap(cur?.logos)) throw new LogoCapReached();
+        return {
+          ...(cur ?? {}),
+          ...next,
+          ...(logo ? { logos: { ...(cur?.logos ?? {}), [logo.id]: logo.dataUrl } } : {}),
+        };
+      }, {
+        ...(clearsSignupTaxId(identity.patch) ? { taxId: undefined } : {}),
+      });
+    } catch (e) {
+      // Another upload filled the last place since `stored` was read.
+      if (e instanceof LogoCapReached) return capRefusal();
+      throw e;
+    }
     if (ibanChange) {
       await store.audit(auditEntry("org.invoice_iban_changed", { orgId: org.id, memberId: ctx.member.id, ...ibanChange }, ctx.userId));
     }
-    res.json({ profile: org.invoicing, issuer: issuerParty(org) });
+    res.json({ profile: printedLogo(org.invoicing ?? {}), issuer: issuerParty(org) });
   }));
 
   /**
@@ -317,10 +377,12 @@ export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
 
   /**
    * Issue a correction of an issued invoice (§ 31 Abs. 5 UStDV): a new number
-   * printing "corrects invoice N of date", with the issuer's details as the
-   * profile has them now, in place of the original. The original is kept as
-   * REPLACED, never deleted; its payments move with it and its open link is
-   * cancelled. The amount cannot change here.
+   * printing "corrects invoice N of date", in place of the original. The body
+   * may change the customer's details, the lines' wording and split, the
+   * service date, order number, terms and notes (correctionBody); the issuer's
+   * details are the profile's now. The original is kept as REPLACED, never
+   * deleted; its payments and open link move to the correction. The amount
+   * and VAT treatment cannot change here.
    */
   r.post("/:orgId/invoices/:invoiceId/correct", wrap(async (req, res) => {
     const ctx = await ctxOf(req, res);
@@ -338,7 +400,7 @@ export function createInvoicingRoutes(deps: OrgRoutes): express.Router {
           : "Only an open or paid invoice you issued can be corrected here.",
       });
     }
-    const answer = await issueOutgoing(ctx, correctionBody(original, req.body?.acceptWarnings === true), undefined, undefined, original);
+    const answer = await issueOutgoing(ctx, correctionBody(original, req.body && typeof req.body === "object" ? req.body : {}), undefined, undefined, original);
     const issuedId = answer.status === 201 ? (answer.body.invoice as { id?: string } | undefined)?.id : undefined;
     const issued = issuedId ? (await store.findInvoice(issuedId)) : undefined;
     if (!issued) return res.status(answer.status).json(answer.body);

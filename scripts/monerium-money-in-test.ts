@@ -528,7 +528,9 @@ await check("a company's keys that fail are skipped; the other sources are still
   const realWarn = console.warn;
   console.warn = (m: string) => warned.push(String(m));
   try {
-    assert.deepEqual(await companyIssueOrders(() => ({ orders: async () => { throw new Error("401"); } })), []);
+    const unread: string[] = [];
+    assert.deepEqual(await companyIssueOrders(() => ({ orders: async () => { throw new Error("401"); } }), (w) => unread.push(w)), []);
+    assert.ok(unread.some((w) => w.includes("org_co")), "the reconciler is told what it could not read");
   } finally {
     console.warn = realWarn;
   }

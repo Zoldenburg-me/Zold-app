@@ -318,7 +318,7 @@ async function resolveOnce(r: PaymentRequest): Promise<void> {
     console.log(`shopify: resolved session for ${r.id} at ${connection.shop}`);
   } catch (err: any) {
     const resolveError = redactedMessage(err).slice(0, 300);
-    await store.updatePaymentRequest(r.id, { source: { ...r.source, resolveAttempts: attempts, resolveError } });
+    await store.updatePaymentRequest(r.id, { source: { ...r.source, resolveAttempts: attempts, resolveError, resolveTriedAt: new Date().toISOString() } });
     // The sweep stops here; the row keeps the error for the dashboard, and this line is the alert.
     if (attempts === RESOLVE_MAX_ATTEMPTS) {
       console.error(`shopify: gave up telling ${connection.shop} that ${r.id} is paid after ${attempts} attempts: ${resolveError}`);
@@ -875,5 +875,3 @@ export function createShopifyRouter(requireSession: SessionResolver): express.Ro
 
   return router;
 }
-
-export { ShopifyApiError };

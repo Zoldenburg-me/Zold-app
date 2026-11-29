@@ -40,6 +40,8 @@ function creationOptions(challenge: string, userId: string, name: string, email:
     user: { id: bufToB64url(Buffer.from(userId)), name: email, displayName: name },
     pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
     authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+    // Only this host's passkeys: a password manager matches an excluded id
+    // whatever its RP ID, so an old host's passkey would block a new one.
     excludeCredentials: exclude.map((id) => ({ type: "public-key", id })),
     timeout: 120_000,
   };
@@ -58,7 +60,11 @@ const publicOperator = (o: Operator) => ({
   id: o.id,
   name: o.name,
   email: o.email,
-  passkeys: usable(o).map((c) => ({ label: c.label, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt })),
+  // Every passkey, so one for another admin host can be seen and removed.
+  passkeys: o.credentials.map((c) => ({
+    credentialId: c.credentialId, label: c.label, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt,
+    rpId: c.rpId ?? SECURITY.rpId, usable: (c.rpId ?? SECURITY.rpId) === OPERATOR.rpId,
+  })),
 });
 
 export function createOperatorAuthRouter() {
@@ -72,7 +78,7 @@ export function createOperatorAuthRouter() {
     }
     const existing = await store.findOperatorByEmail(e.email);
     const challenge = issueChallenge("operator_enrol", `op:enrol:${e.id}`);
-    res.json(creationOptions(challenge, existing?.id ?? e.id, e.name, e.email, existing?.credentials.map((c) => c.credentialId) ?? []));
+    res.json(creationOptions(challenge, existing?.id ?? e.id, e.name, e.email, (existing ? usable(existing) : []).map((c) => c.credentialId)));
   });
 
   router.post("/admin/auth/enrol", async (req, res) => {
@@ -185,7 +191,7 @@ export function createOperatorAuthRouter() {
     const operator = who ? (await store.findOperator(who.id)) : undefined;
     if (!operator) return res.status(401).json({ error: "operator sign-in required", code: "OPERATOR_SIGN_IN" });
     const challenge = issueChallenge("operator_enrol", `op:add:${operator.id}`);
-    res.json(creationOptions(challenge, operator.id, operator.name, operator.email, operator.credentials.map((c) => c.credentialId)));
+    res.json(creationOptions(challenge, operator.id, operator.name, operator.email, usable(operator).map((c) => c.credentialId)));
   });
 
   /** Adding a passkey is a change: the gate has already checked a fresh
@@ -216,6 +222,29 @@ export function createOperatorAuthRouter() {
       };
       await store.addOperatorCredential(operator.id, credential);
       await store.audit(auditEntry("operator.passkey_added", { operator: `operator:${operator.id}`, operatorName: operator.name, passkey: credential.label }));
+      res.json({ operator: publicOperator((await store.findOperator(operator.id))!) });
+    });
+  });
+
+  /** Removing a passkey is a change: the gate has already checked a fresh
+   *  approval. The last one that signs in on this host stays. */
+  router.post("/admin/auth/passkeys/remove", async (req, res) => {
+    return store.tx(async () => {
+      const who = operatorOf(req);
+      const found = who ? (await store.findOperator(who.id)) : undefined;
+      if (!found) return res.status(401).json({ error: "operator sign-in required", code: "OPERATOR_SIGN_IN" });
+      await store.lockKey(`operator:${found.email.trim().toLowerCase()}`);
+      const operator = (await store.findOperator(found.id))!;
+      const id = req.body?.credentialId;
+      const credential = typeof id === "string" ? operator.credentials.find((c) => c.credentialId === id) : undefined;
+      if (!credential) return res.status(404).json({ error: "that passkey is not one of yours", code: "PASSKEY_UNKNOWN" });
+      const live = usable(operator);
+      if (live.length === 1 && live[0].credentialId === credential.credentialId) {
+        return res.status(409).json({ error: "this is your only passkey for this admin host: add another before removing it", code: "LAST_PASSKEY" });
+      }
+      // Audit first: the JSON store's tx does not roll back, so a failed audit must remove nothing.
+      await store.audit(auditEntry("operator.passkey_removed", { operator: `operator:${operator.id}`, operatorName: operator.name, passkey: credential.label }));
+      await store.removeOperatorCredential(operator.id, credential.credentialId);
       res.json({ operator: publicOperator((await store.findOperator(operator.id))!) });
     });
   });

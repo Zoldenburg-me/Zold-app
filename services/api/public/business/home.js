@@ -405,7 +405,8 @@ function accountsCard(accounts, read) {
     const mine = a.status === "active" && a.backingUserId && me && a.backingUserId === me.id;
     const iban = a.identifier?.iban;
     const right = mine && typeof me.balanceEur === "number" ? `<b class="zb-h-accrow__fig">${masked(esc(eur(me.balanceEur)))}</b>`
-      : a.status === "active" ? `<span class="z-dim">${a.backingUserId ? "Member’s" : "Not connected"}</span>` : Z.tag(a.status === "gated" ? "Not open" : "Waiting");
+      // A company's own account holds its IBAN itself: no member backs it.
+      : a.status === "active" ? `<span class="z-dim">${a.backingUserId ? "Member’s" : iban ? "Connected" : "Not connected"}</span>` : Z.tag(a.status === "gated" ? "Not open" : "Waiting");
     return `<li><a class="zb-h-accrow" href="?view=accounts" data-view-link="accounts">${Z.iconTile({ icon: "account_balance", tone: "n" })}
       <span class="z-row__main"><span class="z-row__title">${esc(a.label || a.currency)}</span>${iban ? `<span class="z-row__sub z-mono" translate="no">${esc(maskIban(iban))}</span>` : ""}</span>${right}</a></li>`;
   };

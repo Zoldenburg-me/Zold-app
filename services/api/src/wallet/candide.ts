@@ -763,6 +763,15 @@ export interface SubmittedOperation {
   success?: boolean;
 }
 
+/** The hash `userOperation` lands under once signed (ERC-4337 leaves the
+ *  signature out of it), known before it is sent: recorded with the claim, so
+ *  the receipt sweep can settle a send whose process died while it waited. */
+export function passkeySafeOperationHash(plan: PasskeySafeDeploymentPlan, userOperation: UserOperationV9): string {
+  // Harness only: the fake hash submitPasskeySafeOperationWithReceipt returns.
+  if (allowSimulation()) return `0x${"0".repeat(63)}1`;
+  return createUserOperationHash(userOperation, accountForPlan(plan).account.entrypointAddress, BigInt(CANDIDE.chainId));
+}
+
 export async function submitPasskeySafeOperationWithReceipt(
   plan: PasskeySafeDeploymentPlan,
   userOperation: UserOperationV9,

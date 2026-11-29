@@ -19,7 +19,6 @@ import {
   DEFAULT_SERIES,
   EXEMPTION_REASONS,
   InvoiceComplianceError,
-  KLEINBETRAG_LIMIT_CENTS,
   SETTLEMENT_CURRENCY,
   checkCompliance,
   computeTotals,
@@ -227,7 +226,8 @@ check("at or under €250 gross, recipient / number / supply date are not requir
   );
   assert.equal(r.regime, "kleinbetrag");
   assert.equal(r.ok, true, r.errors.map((e) => e.message).join("; "));
-  assert.ok(r.totals.grossCents <= KLEINBETRAG_LIMIT_CENTS);
+  // §33 UStDV: simplified content up to €250 gross, the limit the regime reads.
+  assert.ok(r.totals.grossCents <= jurisdictionFor("DE").simplifiedLimitCents!);
 });
 
 check("one cent over the limit and the full §14 content applies again", () => {

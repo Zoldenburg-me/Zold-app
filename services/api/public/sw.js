@@ -14,7 +14,7 @@
  * needs no bump. Bump SHELL_CACHE when the SHELL list itself changes or a
  * vendored file does; activate deletes every other cache this origin owns.
  */
-const SHELL_CACHE = "zold-shell-v17";
+const SHELL_CACHE = "zold-shell-v18";
 
 /**
  * The device key and the vendored crypto matter most here. If /device.js or
@@ -27,7 +27,6 @@ const SHELL_CACHE = "zold-shell-v17";
  */
 const SHELL = [
   "/app",
-  "/",
   "/tokens.css",
   "/app.css",
   "/ui.css",

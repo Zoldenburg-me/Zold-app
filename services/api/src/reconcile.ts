@@ -17,6 +17,9 @@
  *  - CONVERSION_OVERLAP  A USDC->EURe swap's Safe grew by more than the swap
  *                delivered: another transaction's EURe landed in the window.
  *                The scanner should have booked it as its own deposit.
+ *  - UNREAD      A profile's orders could not be read. Its deposits are
+ *                unchecked, and PHANTOM is not judged: an order Monerium
+ *                holds there would read as fabricated.
  */
 import { usersWithOwnCredentials } from "./adapters/monerium-connection.js";
 import { moneriumSandboxEnabled } from "./config.js";
@@ -25,7 +28,7 @@ import { eur } from "./chain.js";
 import { companiesWithOwnKeys, listProcessedIssueOrders } from "./adapters/monerium-sandbox.js";
 import { moneyInHolder } from "./bookkeeping/money-in.js";
 
-export type FindingKind = "UNMIRRORED" | "PHANTOM" | "CONVERSION_OVERLAP";
+export type FindingKind = "UNMIRRORED" | "PHANTOM" | "CONVERSION_OVERLAP" | "UNREAD";
 
 export interface Finding {
   kind: FindingKind;
@@ -53,12 +56,16 @@ export async function reconcile(): Promise<ReconcileReport> {
   const mirrored = new Set(await store.mirroredOrderIds());
 
   // --- mirror seam: Monerium's deposits vs the ones we credited ------------
-  let moneriumOrders: Awaited<ReturnType<typeof listProcessedIssueOrders>> = [];
+  let moneriumOrders: Awaited<ReturnType<typeof listProcessedIssueOrders>>["orders"] = [];
   // App credentials OR any user or company on its own keys:
   // listProcessedIssueOrders walks all three, so a deployment with only
   // API keys, a person's or a company's, is reconciled too.
   if (moneriumSandboxEnabled() || (await usersWithOwnCredentials()).length > 0 || (await companiesWithOwnKeys()).length > 0) {
-    moneriumOrders = await listProcessedIssueOrders();
+    const listed = await listProcessedIssueOrders();
+    moneriumOrders = listed.orders;
+    for (const what of listed.unread) {
+      findings.push({ kind: "UNREAD", detail: `could not read Monerium orders for ${what}; its deposits are unchecked` });
+    }
     const known = new Map(moneriumOrders.map((o) => [o.id, o]));
 
     for (const order of moneriumOrders) {
@@ -75,7 +82,7 @@ export async function reconcile(): Promise<ReconcileReport> {
       });
     }
 
-    for (const id of mirrored) {
+    for (const id of listed.unread.length ? [] : mirrored) {
       if (known.has(id)) continue;
       findings.push({
         kind: "PHANTOM",

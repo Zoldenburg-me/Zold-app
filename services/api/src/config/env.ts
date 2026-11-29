@@ -25,6 +25,19 @@ export const API_PORT = envNumber(process.env.TRANSF_API_PORT ? "TRANSF_API_PORT
 export const API_HOST = process.env.TRANSF_API_HOST ?? "127.0.0.1";
 export const IS_PRODUCTION = process.env.NODE_ENV === "production" || process.env.TRANSF_PRODUCTION === "1";
 export const PUBLIC_URL = process.env.TRANSF_PUBLIC_URL ?? "";
+/** Where the website (landing, comparisons, legal pages) lives when it is not
+ *  this host, e.g. https://zoldhq.com for app.zoldhq.com. Unset: served here. */
+export const WEBSITE_URL = websiteOrigin(process.env.TRANSF_WEBSITE_URL);
+export function websiteOrigin(v = ""): string {
+  if (!v.trim()) return "";
+  let u: URL | undefined;
+  try {
+    u = new URL(v.trim());
+  } catch {}
+  // mailto: or javascript: parse, with origin "null": every redirect would go to null/<path>.
+  if (!u || !/^https?:$/.test(u.protocol)) throw new Error("TRANSF_WEBSITE_URL must be an http(s) URL such as https://zoldhq.com");
+  return u.origin;
+}
 
 export const USING_LOCAL_RPC = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?($|\/)/.test(RPC_URL);
 

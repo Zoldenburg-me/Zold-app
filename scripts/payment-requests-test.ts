@@ -168,6 +168,8 @@ let q25: import("../services/api/src/payment-requests.js").CryptoQuote;
   check("a tenth of the amount is not this payment at all", pr.matchDepositToRequests(dep(q25.amountUsdc * 0.1), [rA]) === undefined);
   check("a quote issued after the money arrived cannot be what the payer saw",
     pr.matchDepositToRequests(dep(q25.amountUsdc, new Date(now.getTime() - 60 * 60_000).toISOString()), [rA]) === undefined);
+  check("with no receipt, the block's time decides, not when the poller saw it",
+    pr.matchDepositToRequests({ ...dep(q25.amountUsdc, later(120)), arrivedAt: new Date(now.getTime() - 60 * 60_000).toISOString() }, [rA]) === undefined);
   const q26 = pr.quoteCrypto(26, mid, [], now);
   const rB = mkReq({ amountEur: 26, cryptoQuotes: [q26] });
   check("between two open requests the closest quoted amount wins",
@@ -964,6 +966,37 @@ try {
       candide.active = true;
       candide.address = "";
       candide.hold = undefined;
+    }
+  }
+
+  {
+    // A payer who saved a page's forwarder address pays after its activation
+    // lapsed, and nobody opened the page since: the deposit waits at the
+    // forwarder until it is activated again, so the scanner renews it.
+    const lapsedAddr = `0x${randomBytes(20).toString("hex")}` as `0x${string}`;
+    const safe = `0x${randomBytes(20).toString("hex")}` as `0x${string}`;
+    const lapsedAt = new Date(Date.now() - 3600_000).toISOString();
+    const lena: any = {
+      ...miriam, passkey: { ...miriam.passkey, credentialId: "cred-l" }, id: randomUUID(), email: "lena@example.com", address: safe, passkeySafe: { status: "active", address: safe },
+      paymentPage: {
+        handle: "lena", depositAddress: lapsedAddr, recipientAddress: safe,
+        forwarder: { provider: "candide", recipient: safe, destinationChainId: 31337, sourceChainIds: [31337], custodialWithdrawer: `0x${"ee".repeat(20)}`, active: true, expiresAt: lapsedAt, activatedAt: nowIso, activationId: randomUUID() },
+        supportedTokens: [{ chainId: 31337, symbol: "USDC", address: addrs().usdc, decimals: 6 }], routesReadAt: nowIso,
+        settlementAsset: "USDC", autoConvert: false, createdAt: nowIso, updatedAt: nowIso,
+      },
+    };
+    await store.addUser(lena);
+    candide.address = lapsedAddr;
+    try {
+      await pollCryptoDepositsOnce();
+      await mintUsdc(lapsedAddr, 7.5);
+      await pollCryptoDepositsOnce();
+      const renewed = (await store.findUser(lena.id))!.paymentPage!.forwarder!;
+      check("a deposit at a lapsed page forwarder is recorded", (await store.list("cryptoDeposits")).some((d) => d.paymentAddress?.toLowerCase() === lapsedAddr.toLowerCase()));
+      check("and the scanner renews the forwarder, so Candide's relayer picks the deposit up",
+        Date.parse(renewed.expiresAt!) > Date.now() && renewed.activatedAt !== nowIso, JSON.stringify(renewed));
+    } finally {
+      candide.address = "";
     }
   }
 

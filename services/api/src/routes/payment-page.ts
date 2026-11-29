@@ -16,7 +16,7 @@ import { wrap } from "./util.js";
 import { CHAIN_ID } from "../config.js";
 import { addrs } from "../chain.js";
 import { isDeployed } from "../wallet/candide.js";
-import { activatePaymentForwarder, ForwarderInactiveError } from "../adapters/candide-forwarder.js";
+import { activatePaymentForwarder, ForwarderCapError, ForwarderInactiveError } from "../adapters/candide-forwarder.js";
 import { HandleError, normaliseDisplayName, normaliseHandle, publicOrgPayee, publicPayee } from "../pay.js";
 import { orgPageAccount } from "./business/org-payment-page.js";
 import { accountProfileStanding } from "../domain/monerium-profile.js";
@@ -47,24 +47,6 @@ export function payChain() {
     token: { symbol: usdToken().symbol, address: addrs().usdc, decimals: 6 },
   };
 }
-
-/**
- * Claim or change the account's payment handle.
- *
- * Passkey-Safe gated, not KYC-gated. A user can activate a public payment page
- * before review, but only after their Safe exists on-chain and is the account
- * of record. Settlement/conversion can still apply its own compliance gates.
- */
-/**
- * Public payee lookup. No session, since a payment link is for strangers.
- *
- * The response comes from publicPayee, which is an allowlist (see pay.ts).
- *
- * Handles are enumerable (see the header). The page tells the payee that
- * anyone who knows or guesses the handle can find the address.
- */
-/** The QR image, rendered server-side. Carries the bare address: see the note
- *  in pay.ts on why the EIP-681 URI is a link instead. */
 
 /** Renew a Candide activation this long before it lapses. */
 const RENEW_BEFORE_MS = 24 * 3600 * 1000;
@@ -125,7 +107,7 @@ export async function livePaymentPage(user: User): Promise<boolean> {
   if (!run) {
     run = (async () => {
       try {
-        const next = await activatePaymentForwarder({ userId: user.id, handle: page.handle, recipient: f.recipient, token: addrs().usdc });
+        const next = await activatePaymentForwarder({ userId: user.id, handle: page.handle, salt: f.salt, recipient: f.recipient, token: addrs().usdc });
         if (next.address.toLowerCase() !== page.depositAddress.toLowerCase()) {
           console.error(`payment page: renewal for ${user.id} gave ${next.address}, page shows ${page.depositAddress}`);
           renewFailed.set(user.id, { until: Date.now() + RENEW_RETRY_MS, closed: true, activation: f });
@@ -177,6 +159,13 @@ export function createPaymentPageRouter(deps: PaymentPageDeps) {
   const { requireUserSession } = deps;
   const router = express.Router();
 
+  /**
+   * Claim or change the account's payment handle.
+   *
+   * Passkey-Safe gated, not KYC-gated. A user can activate a public payment page
+   * before review, but only after their Safe exists on-chain and is the account
+   * of record. Settlement/conversion can still apply its own compliance gates.
+   */
   router.post(
     "/users/:id/handle",
     wrap(async (req, res) => {
@@ -216,12 +205,21 @@ export function createPaymentPageRouter(deps: PaymentPageDeps) {
         forwarder = await activatePaymentForwarder({
           userId: user.id,
           handle,
+          // A renamed page keeps its address: payers who saved it still reach the Safe.
+          salt: existing?.forwarder?.salt,
           recipient: user.address,
           token: addrs().usdc,
         });
       } catch (err: any) {
         // The forwarding address is set up at a partner and on chain: its
         // failure is "try again", not ours to report as a 500.
+        if (err instanceof ForwarderCapError) {
+          console.error(`payment page: Candide's cap of active forwarding addresses is reached; ${user.id} could not activate a page`);
+          return res.status(503).json({
+            error: "New payment pages can't be set up just now. Nothing was saved; try again later.",
+            code: "FORWARDER_LIMIT",
+          });
+        }
         console.error(`payment page: forwarder for ${user.id} failed: ${describeCause(err)}`);
         return res.status(503).json({
           error: `The address that receives ${usdToken().symbol} for your page could not be set up just now. Nothing was saved; try again in a minute.`,
@@ -267,6 +265,14 @@ export function createPaymentPageRouter(deps: PaymentPageDeps) {
     }),
   );
 
+  /**
+   * Public payee lookup. No session, since a payment link is for strangers.
+   *
+   * The response comes from publicPayee, which is an allowlist (see pay.ts).
+   *
+   * Handles are enumerable (see the header). The page tells the payee that
+   * anyone who knows or guesses the handle can find the address.
+   */
   router.get(
     "/pay/:handle",
     wrap(async (req, res) => {
@@ -303,6 +309,8 @@ export function createPaymentPageRouter(deps: PaymentPageDeps) {
     }),
   );
 
+  /** The QR image, rendered server-side. Carries the bare address: see the note
+   *  in pay.ts on why the EIP-681 URI is a link instead. */
   router.get(
     "/pay/:handle/qr.svg",
     wrap(async (req, res) => {

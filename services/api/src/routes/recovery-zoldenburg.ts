@@ -26,12 +26,13 @@
 import { mapSeq } from "../seq.js";
 import express from "express";
 import { hashTypedData } from "viem";
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { CHAIN_ID, HARNESS, RECOVERY, SECURITY } from "../config.js";
 import { store, type RecoveryRequest, type User } from "../store.js";
 import { operatorLabel, requireOperator } from "../http/guards.js";
 import { describeCause, describeError, shortErrorForClient, redactedMessage } from "../http/log-cause.js";
-import { publicRecoveryRequest, starterRecoveryRequest } from "../recovery.js";
+import { hashSecret, presentedSecret, publicRecoveryRequest, secretMatchesHash, starterRecoveryRequest } from "../recovery.js";
+import { passkeySafeChallenge } from "../wallet/passkey-safe-plan.js";
 import { recoveryEnrolment } from "../admin/onboarding.js";
 import { bindRecoveredPasskey, deployVerifierForOwner } from "../recovery/recovered-passkey.js";
 import {
@@ -65,7 +66,7 @@ import {
   type PasskeySafeDeploymentPlan,
   type RecoveryModuleState,
 } from "../wallet/candide.js";
-import { b64urlToBuf, bufToB64url, issueChallenge, verifyRegistration } from "../webauthn.js";
+import { b64urlToBuf, issueChallenge, verifyRegistration } from "../webauthn.js";
 import { ADDRESS_RE } from "../domain/contacts.js";
 import { RELAY_TIMEOUT_MS, claimRelay, endRelay, releaseRelay } from "../recovery.js";
 import { checkOpAssertion } from "../http/passkey-assertion.js";
@@ -103,24 +104,10 @@ const prune = (now = Date.now()) => {
   for (const [id, e] of pendingOps) if (e.expiresAt < now) pendingOps.delete(id);
 };
 
-const hashSecret = (secret: string) => createHash("sha256").update(secret, "utf8").digest("hex");
-function presentedSecret(req: express.Request): string {
-  const h = req.get("x-recovery-secret");
-  if (typeof h === "string" && h) return h;
-  const b = req.body?.recoverySecret;
-  return typeof b === "string" ? b : "";
-}
-function secretMatches(r: RecoveryRequest, secret: string): boolean {
-  const stored = r.zoldenburg?.accessHash;
-  if (!stored || !secret || secret.length > 256) return false;
-  const a = Buffer.from(hashSecret(secret), "hex");
-  const b = Buffer.from(stored, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const secretMatches = (r: RecoveryRequest, secret: string) => secretMatchesHash(r.zoldenburg?.accessHash, secret);
 /** Eight characters a person can read out on a call; not a capability. */
 const newReference = () => randomBytes(5).toString("hex").toUpperCase().replace(/(.{5})/, "$1-").slice(0, 11);
 
-const passkeySafeChallenge = (h: `0x${string}`) => bufToB64url(Buffer.from(h.slice(2), "hex"));
 const toAssertion = (body: any) => ({
   authenticatorData: b64urlToBuf(body.authenticatorData),
   clientDataJSON: b64urlToBuf(body.clientDataJSON),

@@ -55,6 +55,8 @@ import {
   reviewRefundTx,
   sessionDead,
   moneriumTokensPatch,
+  deleteUserRefusal,
+  erasedMember,
   announceOutbox,
   newOutboxRow,
   outboxDraftsFor,
@@ -638,7 +640,6 @@ export function createPgStore(database: Database): StoreBackend {
         await prune<Quote>(t, TABLE.quotes, "status IS DISTINCT FROM 'CONSUMED'", [], (x) => !(x.status === "CONSUMED" || Date.parse(x.expiresAt) > stale));
         await insert(t, TABLE.quotes, qt);
       }),
-    updateQuote: (id, patch) => patchRow<Quote>(TABLE.quotes, id, "quote", patch, false),
     consumeQuote: async (id, now = Date.now()) =>
       (await change<Quote, boolean>(TABLE.quotes, id, `unknown quote ${id}`, (x) => {
         if (!quoteConsumable(x, now)) return null;
@@ -875,7 +876,6 @@ export function createPgStore(database: Database): StoreBackend {
     async addReceiptShare(s: ReceiptShare) {
       await insert(q, TABLE.receiptShares, s);
     },
-    updateReceiptShare: (id, patch) => patchRow<ReceiptShare>(TABLE.receiptShares, id, "receipt share", patch, true),
     revokeReceiptShare: async (id) =>
       (await change<ReceiptShare>(TABLE.receiptShares, id, `unknown receipt share ${id}`, (s) => {
         s.revokedAt = new Date().toISOString();
@@ -906,6 +906,37 @@ export function createPgStore(database: Database): StoreBackend {
           await save(t, TABLE.sessions, s);
         }
         return epoch;
+      }),
+    // User row first, as in addSession; then each org's row before its
+    // members, as in updateMemberChecked.
+    deleteUser: (userId, at = new Date().toISOString()) =>
+      tx(async (t) => {
+        if (!(await locked<User>(t, TABLE.users, userId))) return { ok: false as const, code: "NOT_FOUND" as const };
+        const own = await rows<Member>(t, TABLE.members, "user_id = $1", [userId]);
+        const orgIds = [...new Set(own.map((m) => m.orgId))].sort();
+        const members: Member[] = [];
+        const personal: string[] = [];
+        for (const orgId of orgIds) {
+          if ((await locked<Organisation>(t, TABLE.organisations, orgId))?.type === "personal") personal.push(orgId);
+          members.push(...(await rows<Member>(t, TABLE.members, "org_id = $1", [orgId], "FOR UPDATE")));
+        }
+        const refusal = deleteUserRefusal({
+          transfers: await rows<Transfer>(t, TABLE.transfers, "user_id = $1", [userId], "FOR UPDATE"),
+          cryptoSends: await rows<CryptoSend>(t, TABLE.cryptoSends, "user_id = $1", [userId], "FOR UPDATE"),
+          recoveries: await rows<RecoveryRequest>(t, TABLE.recoveryRequests, "user_id = $1", [userId], "FOR UPDATE"),
+          members,
+        }, userId);
+        if (refusal) return refusal;
+        for (const m of members.filter((x) => x.userId === userId)) await save(t, TABLE.members, Object.assign(m, erasedMember(at)));
+        await t.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+        await t.query("DELETE FROM payment_handles WHERE owner_kind = 'user' AND owner_id = $1", [userId]);
+        await t.query("DELETE FROM contacts WHERE org_id = ANY($1::text[])", [personal]);
+        await t.query("DELETE FROM imported_wallets WHERE org_id = ANY($1::text[])", [personal]);
+        // Personal requests only, as paymentRequestsForUser: a company link's userId is its maker.
+        await t.query("DELETE FROM payment_requests WHERE user_id = $1 AND doc->>'accountId' IS NULL", [userId]);
+        await t.query("DELETE FROM recovery_requests WHERE user_id = $1", [userId]);
+        await t.query("DELETE FROM users WHERE id = $1", [userId]);
+        return { ok: true as const };
       }),
     // Periodic (server.ts), not part of addSession: a prune there would scan
     // and lock the whole table on every login.
@@ -961,6 +992,15 @@ export function createPgStore(database: Database): StoreBackend {
         await syncOperatorCredentials(t, o);
         return o;
       }),
+    removeOperatorCredential: (operatorId, credentialId) =>
+      tx(async (t) => {
+        const o = await locked<Operator>(t, TABLE.operators, operatorId);
+        if (!o || !o.credentials.some((c) => c.credentialId === credentialId)) throw new Error(`unknown operator credential ${credentialId}`);
+        o.credentials = o.credentials.filter((c) => c.credentialId !== credentialId);
+        await save(t, TABLE.operators, o);
+        await syncOperatorCredentials(t, o);
+        return o;
+      }),
     recordOperatorCredentialUse: (operatorId, credentialId, signCount) =>
       tx(async (t) => {
         const o = await locked<Operator>(t, TABLE.operators, operatorId);
@@ -1006,9 +1046,11 @@ export function createPgStore(database: Database): StoreBackend {
         return s;
       }),
     findUserByHandle: (handle) => first<User>(q, TABLE.users, "page_handle = $1", [handle.trim().toLowerCase()]),
+    // shortcut: no index on the deposit address, so Postgres scans users; add one once users reach the tens of thousands.
+    findUserByDepositAddress: (address) =>
+      first<User>(q, TABLE.users, "lower(doc->'paymentPage'->>'depositAddress') = $1", [address.trim().toLowerCase()]),
     findUser: (id) => first<User>(q, TABLE.users, "id = $1", [id]),
     findOrgByHandle: (handle) => first<Organisation>(q, TABLE.organisations, "page_handle = $1", [handle.trim().toLowerCase()]),
-    findUserByIban: (iban) => first<User>(q, TABLE.users, "iban_bare = $1", [iban.replace(/\s/g, "").toUpperCase()]),
     findQuote: (id) => first<Quote>(q, TABLE.quotes, "id = $1", [id]),
     findTransfer: (id) => first<Transfer>(q, TABLE.transfers, "id = $1", [id]),
 
@@ -1018,12 +1060,12 @@ export function createPgStore(database: Database): StoreBackend {
         if (!(await releaseUnderCapLock(t, holdId))) throw new Error(`no cap hold ${holdId} — the send was not reserved`);
         await insert(t, TABLE.cryptoSends, row);
       }),
-    claimCryptoSend: async (id) =>
+    claimCryptoSend: async (id, userOpHash) =>
       (await change<CryptoSend, boolean>(TABLE.cryptoSends, id, null, (s) => {
         // Past its deadline the link it pays may already read it as never sent.
         if (s.state !== "CREATED" || s.authorizedAt || Date.now() / 1000 > s.deadline) return null;
         const now = new Date().toISOString();
-        Object.assign(s, { state: "SUBMITTED", authorizedAt: now, updatedAt: now });
+        Object.assign(s, { state: "SUBMITTED", authorizedAt: now, updatedAt: now, ...(userOpHash ? { userOpHash } : {}) });
         return true;
       })) ?? false,
     updateCryptoSend: (id, patch) => patchRow<CryptoSend>(TABLE.cryptoSends, id, "crypto send", patch, true),
@@ -1268,7 +1310,6 @@ export function createPgStore(database: Database): StoreBackend {
       await insert(q, TABLE.chartAccounts, c);
       return c;
     },
-    updateChartAccount: (id, patch) => patchRow<ChartAccount>(TABLE.chartAccounts, id, "chart account", patch, false),
     rulesOf: (orgId) => rows<AccountRule>(q, TABLE.accountRules, "org_id = $1", [orgId]),
     async addAccountRule(r: AccountRule) {
       await insert(q, TABLE.accountRules, r);

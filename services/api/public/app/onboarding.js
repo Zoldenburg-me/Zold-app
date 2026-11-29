@@ -217,7 +217,7 @@ window.addEventListener("beforeunload", (e) => {
    realMoney (capabilities.sandbox is true on every deployment). */
 const obPill = () => Z.testModePill(!realMoney);
 
-const obBrand = () => `<div class="z-screen__brand"><a href="/"><span class="z-brand-tri" aria-hidden="true">▽</span>Zold</a><a href="/">zoldhq.com</a></div>`;
+const obBrand = () => `<div class="z-screen__brand"><a href="/"><span class="z-brand-tri" aria-hidden="true">▽</span>Zold</a><a href="https://zoldhq.com">zoldhq.com</a></div>`;
 
 function obProgress(step, of, label, back) {
   return `<div class="z-screen__head">${Z.progress({ step, of, label, back: back ? { href: `#${back}` } : null })}</div>`;

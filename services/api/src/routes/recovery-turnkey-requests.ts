@@ -25,11 +25,11 @@
  * on chain is cancelled with the passkey (routes/recovery-candide.ts).
  */
 import express from "express";
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { SECURITY } from "../config.js";
 import { store, type RecoveryRequest, type User } from "../store.js";
 import { describeError, redactedMessage } from "../http/log-cause.js";
-import { publicRecoveryRequest } from "../recovery.js";
+import { hashSecret, presentedSecret, publicRecoveryRequest, secretMatchesHash } from "../recovery.js";
 import {
   acceptTurnkeySignature,
   ownerWasAlerted,
@@ -71,18 +71,7 @@ const MAX_OPEN = 5;
 export const TURNKEY_REQUEST_TTL_MS = 3600_000;
 
 const OPEN = ["PASSKEY_PENDING", "REVIEW_PENDING", "GRACE_PERIOD", "RELAYING"];
-const hashSecret = (s: string) => createHash("sha256").update(s).digest("hex");
-const presentedSecret = (req: express.Request): string => {
-  const h = req.get("x-recovery-secret");
-  return typeof h === "string" && h ? h : typeof req.body?.recoverySecret === "string" ? req.body.recoverySecret : "";
-};
-function secretMatches(r: RecoveryRequest, secret: string): boolean {
-  const want = r.turnkey?.accessHash;
-  if (!want || !secret) return false;
-  const a = Buffer.from(hashSecret(secret), "hex");
-  const b = Buffer.from(want, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const secretMatches = (r: RecoveryRequest, secret: string) => secretMatchesHash(r.turnkey?.accessHash, secret);
 
 /**
  * A request as its secret's holder sees it. Whoever knows the email can start
