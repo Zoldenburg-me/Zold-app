@@ -811,6 +811,10 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
         await store.lockUser(request.userId);
         const current = await store.findRecoveryRequest(request.id);
         if (current?.status !== "PASSKEY_PENDING") return { current };
+        // Lapsed during the ceremony: it expires, it does not move on.
+        if (Date.now() >= Date.parse(current.expiresAt)) {
+          return { current: (await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], { status: "EXPIRED" })) ?? current };
+        }
         return { updated: await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], {
           status: "REVIEW_PENDING",
           // The review and the 1 € check get the full wait from here.

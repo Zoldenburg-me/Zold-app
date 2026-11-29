@@ -474,6 +474,9 @@ await check("two lines may not pay the same invoice, on create or edit", async (
   const edit = await call("PATCH", `/api/orgs/org_c/drafts/${d}`, "u_payer", { lines: [lines[0], { ...lines[1], invoiceId: "inv_a" }] });
   assert.equal(edit.status, 400, JSON.stringify(edit.data));
   assert.deepEqual((await store.findDraft(d))!.lines.map((l) => l.invoiceId), ["inv_a", "inv_b", undefined, undefined], "the draft is unchanged");
+  // An invoice the stored draft already names passes, so such a draft stays editable.
+  const keep = await call("PATCH", `/api/orgs/org_c/drafts/${d}`, "u_payer", { lines: [lines[0], lines[1], lines[2]] });
+  assert.equal(keep.status, 200, JSON.stringify(keep.data));
 });
 
 console.log("\nThe payout IBAN on invoices takes an owner or admin and a passkey");

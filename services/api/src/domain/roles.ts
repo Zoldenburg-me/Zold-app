@@ -167,8 +167,9 @@ export interface EmailProofSource {
 /**
  * Whether this account has PROVEN it controls `email`, as opposed to having
  * typed it. `user.email` alone is a claim. Two proofs count: Zold's own email
- * code (`emailVerifiedAt`, routes/email-verification.ts; cleared whenever the
- * email changes, so it stays bound to `user.email`) or an email recovery
+ * code (`emailVerifiedAt`, routes/email-verification.ts, and only while
+ * `user.email` still equals the invited address; any route that changes the
+ * email must clear it) or an email recovery
  * channel Candide verified with a code to that address. An invitation is a seat
  * (up to owner, with payment approval), so it is accepted on the proof, never
  * on the claim — otherwise whoever registers the invited address first, or

@@ -199,7 +199,10 @@ export function createTurnkeyRecoveryRouter({
         // is expired only while it still has no passkey.
         const added = await store.tx(async () => {
           await store.lockUser(user.id);
-          const waiting = (await liveTurnkeyRequests(user.id))
+          const live = await liveTurnkeyRequests(user.id);
+          // Re-checked under the lock: one may have entered its waiting period since.
+          if (live.some((r) => r.status === "GRACE_PERIOD" || r.status === "RELAYING")) return "UNDER_WAY" as const;
+          const waiting = live
             .filter((r) => r.status !== "GRACE_PERIOD" && r.status !== "RELAYING")
             .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
           if (waiting.length >= MAX_OPEN) {
@@ -224,6 +227,12 @@ export function createTurnkeyRecoveryRouter({
           await store.addRecoveryRequest(fresh);
           return fresh;
         });
+        if (added === "UNDER_WAY") {
+          return res.status(409).json({
+            error: "a recovery of this account is already under way — continue it in the browser that started it",
+            code: "RECOVERY_IN_PROGRESS",
+          });
+        }
         if (!added) {
           return res.status(429).json({ error: "too many recoveries of this account are waiting — try again in an hour", code: "TOO_MANY_RECOVERIES" });
         }
@@ -272,6 +281,10 @@ export function createTurnkeyRecoveryRouter({
         await store.lockUser(request.userId);
         const current = await store.findRecoveryRequest(request.id);
         if (current?.status !== "PASSKEY_PENDING") return { current };
+        // Lapsed during the ceremony: it expires, it does not move on.
+        if (Date.now() >= Date.parse(current.expiresAt)) {
+          return { current: (await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], { status: "EXPIRED" })) ?? current };
+        }
         return { updated: await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], {
           status: "REVIEW_PENDING",
           turnkey: {

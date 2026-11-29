@@ -93,10 +93,12 @@ const invoiceOf = async (orgId: string, invoiceId: string) => {
  * on the invoice (invoices.ts startInvoicePayment) set it PAYING for this
  * draft. Otherwise the invoice's number would ride a payment the invoice never
  * learns of, and it could be paid a second time. A new draft pays none yet.
+ * An id the stored draft already names passes, so a draft saved before this
+ * rule can still be edited; execute and the bank-run reference ignore it.
  */
-async function strayInvoiceLine(orgId: string, draftId: string | undefined, lines: { invoiceId?: string }[]): Promise<boolean> {
+async function strayInvoiceLine(orgId: string, draftId: string | undefined, lines: { invoiceId?: string }[], named: ReadonlySet<string> = new Set()): Promise<boolean> {
   for (const l of lines) {
-    if (!l.invoiceId) continue;
+    if (!l.invoiceId || named.has(l.invoiceId)) continue;
     const inv = await invoiceOf(orgId, l.invoiceId);
     if (!draftId || inv?.state !== "PAYING" || inv.payment?.draftId !== draftId) return true;
   }
@@ -247,7 +249,8 @@ export function createDraftRoutes(
           ...validateLine(l, typeof l?.contactId === "string" ? contacts.get(l.contactId) : undefined),
         }));
         assertOneLinePerInvoice(lines);
-        if (await strayInvoiceLine(ctx.org.id, draft.id, lines)) return res.status(422).json(STRAY_INVOICE);
+        const named = new Set(draft.lines.flatMap((l) => (l.invoiceId ? [l.invoiceId] : [])));
+        if (await strayInvoiceLine(ctx.org.id, draft.id, lines, named)) return res.status(422).json(STRAY_INVOICE);
         // Written only over the row this edit read: an execute claim, a cancel
         // or another edit landing meanwhile refuses it.
         const updated = await store.updateDraftFrom(draft.id, {
