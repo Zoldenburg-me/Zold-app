@@ -91,8 +91,7 @@ app.zoldhq.com runs Base mainnet (8453) with real money, for the owner only,
 behind Cloudflare Access. One SEPA round has run on it: 992 + 95 EURe
 minted by Monerium and 1,000 EURe burned on redeem, all on chain; the bank
 transfer in and the SEPA payout out are the owner's statement.
-zoldhq.com runs Base Sepolia (84532) with Monerium's sandbox (its
-`/api/health` reports `chainId` 84532, `realMoney` false). What has and has
+zoldhq.com is the static website; no testnet runs. What has and has
 not run is in [docs/status.md](docs/status.md).
 
 ## Architecture

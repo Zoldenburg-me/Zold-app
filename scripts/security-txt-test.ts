@@ -12,7 +12,8 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { createPageRouter, notFound, SECURITY_TXT_EXPIRES } = await import("../services/api/src/routes/pages.js");
+const { createPageRouter, notFound } = await import("../services/api/src/routes/pages.js");
+const { SECURITY_TXT_EXPIRES } = await import("../services/api/src/site-meta.js");
 
 const app = express();
 app.use(createPageRouter());

@@ -112,7 +112,7 @@ or Shopify extension.
 
 Merging a PR to main is the whole deploy. `.github/workflows/production.yml`
 runs `npm run check`, then `scripts/build-production-branch.sh` on the merged
-commit, and pushes `production`; a red check stops it there. Both
+commit, and pushes `production`; a red check stops it there. The
 deployment follows `refs/heads/production` (never main) and switches to each
 new commit within a few minutes: app.zoldhq.com's `zold-deploy@mainnet.timer`
 migrates and fixes forward (`docs/oracle-host.md`, Deploys). zoldhq.com is
@@ -182,7 +182,7 @@ Human testing on a test deployment follows `docs/test-round.md`; none runs now.
 ## Postgres
 
 app.zoldhq.com runs the Postgres backend (`docs/postgres-store-design.md`)
-on the Oracle host (`docs/oracle-host.md`); zoldhq.com and local runs use the
+on the Oracle host (`docs/oracle-host.md`); local runs use the
 JSON store (`data/db.json`), the default.
 
 - `STORE_BACKEND=postgres` with `DATABASE_URL` (and `DATABASE_CA` for a TLS

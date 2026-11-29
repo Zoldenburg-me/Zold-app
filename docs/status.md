@@ -258,7 +258,7 @@ Say this plainly rather than letting the surface imply otherwise:
   address, and it reached the earlier owner Safe (the conversion above spent it there).
   No forward from another chain has run, and the minimums and TTL renewal
   run only against a stub (`forwarder:test`, `paylinks:test`). Candide routes
-  nothing on testnets, so zoldhq.com's payment pages show the Safe itself.
+  nothing on testnets, so a testnet deployment's payment pages show the Safe itself.
 - **Importing an existing Safe** (`routes/safe-import.ts`,
   `npm run safe:import-tx`) has run only on Base Sepolia, with a throwaway
   EOA and a software P-256 key standing in for the passkey (2026-09-30, two
@@ -387,8 +387,8 @@ Say this plainly rather than letting the surface imply otherwise:
   (`STORE_BACKEND=postgres`, `docs/oracle-host.md`), imported from its
   db.json: the pre-import report on that file found nothing blocking, and
   every collection's count and hash matched on import. The smoke after the
-  import moved no money. The Sepolia testnet on zoldhq.com closed on
-  2026-11-29 with its data; zoldhq.com is the static website. The schema has no
+  import moved no money. zoldhq.com is the static website and has no store.
+  The schema has no
   foreign keys. `pg-export` (the rollback) has run only on fixtures and in
   `check:pg`. Mainnet's cluster has a full backup in both repositories (OCI
   Frankfurt and Cloudflare R2) and daily dumps; each alert has fired once and

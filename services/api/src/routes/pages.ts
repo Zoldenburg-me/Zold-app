@@ -31,7 +31,6 @@ import { APP_CONTENT_SECURITY_POLICY, guardianPageCsp } from "../http/policy.js"
 import { TURNKEY } from "../config/turnkey.js";
 import { displayCode, isRequestCode, normaliseCode } from "../payment-requests.js";
 import { absTags, securityTxt, sitemapXml } from "../site-meta.js";
-export { SECURITY_TXT_EXPIRES } from "../site-meta.js";
 
 const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../public");
 const site = path.join(pub, "../site");
@@ -63,7 +62,9 @@ function page(file: string, canonicalPath?: string): express.RequestHandler {
       .readFileSync(path.join(pub, file), "utf8")
       .replace("<!--zold:abs-->", () => absTags(base, canonicalPath))
       .replace("<!--zold:site-nav-->", () => siteChrome("nav.html"))
-      .replace("<!--zold:site-footer-->", () => siteChrome("footer.html"));
+      .replace("<!--zold:site-footer-->", () => siteChrome("footer.html"))
+      // The page's own "homepage" links; this host's / is the app.
+      .replace(/href="\/"/g, () => (websiteElsewhere ? `href="${WEBSITE_URL}/"` : `href="/"`));
     res.type("html").send(html);
   };
 }
@@ -100,8 +101,17 @@ export function createPageRouter() {
   if (websiteElsewhere) {
     // One copy of each website page, on the website's host. This host's root is the app.
     router.get("/", (_req, res) => res.redirect(302, "/app"));
-    router.get(WEBSITE_PAGE, (req, res) => {
-      const p = req.path.toLowerCase().replace(/\/$/, "").replace(/\.html$/, "");
+    // Tested on the decoded path: express.static decodes /%70rivacy.html and would serve the copy.
+    router.use((req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") return next();
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(req.path);
+      } catch {
+        return next();
+      }
+      if (!WEBSITE_PAGE.test(decoded)) return next();
+      const p = decoded.toLowerCase().replace(/\/$/, "").replace(/\.html$/, "");
       const query = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
       // /compare picks a comparison, as on the website: temporary.
       if (p === "/compare") return res.redirect(302, `${WEBSITE_URL}/compare/qonto${query}`);

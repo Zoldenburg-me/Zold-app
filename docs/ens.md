@@ -9,7 +9,7 @@ resolver is deployed but no name resolves yet (`docs/status.md`).
 
 | Network | Resolver | Gateway URL |
 |---|---|---|
-| Sepolia (11155111) | `0x86be72493f3e08f84dc7caf47acbe9ebbb764305` | `https://zoldhq.com/api/ens/gateway/{sender}/{data}.json` |
+| Sepolia (11155111) | `0x86be72493f3e08f84dc7caf47acbe9ebbb764305` | `https://zoldhq.com/api/ens/gateway/{sender}/{data}.json`, which no longer answers: zoldhq.com is static |
 | Mainnet | not deployed | |
 
 The Sepolia resolver's owner is a hot key, which is acceptable on a test

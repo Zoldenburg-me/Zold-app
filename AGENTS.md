@@ -159,9 +159,7 @@ Each of these was a bug once.
 
 **Secrets and storage**
 - **Agents never read `.env*`, `.private/` (bar `pentest/`) or
-  `data/*.json`**, and never print a secret. They may RUN
-  `.private/akash/console.mjs`, unread, as the user's own message in the
-  session asks.
+  `data/*.json`**, and never print a secret.
 - **No secret in source, commits, PRs, logs, errors or fixtures.**
 - **Stored credentials go through `stored-secrets.ts`** (v2, a purpose per
   kind, row-bound), never a plaintext fallback.

@@ -436,7 +436,7 @@ await check("serves the dashboard and nothing of the user app", async () => {
   });
   const onAdmin = (p: string) => run(adminHostPolicy, { path: p, headers: { host: "admin.test" } });
   for (const p of ["/admin", "/admin/users", "/admin/core.js", "/admin.css", "/api/admin/users", "/tokens.css", "/vendor/fonts/text.css"]) assert.equal(await onAdmin(p), 0, p);
-  const { CONTENT_SECURITY_POLICY } = await import("../services/api/src/http/policy.js");
+  const { CONTENT_SECURITY_POLICY } = await import("../services/api/src/site-meta.js");
   assert.match(CONTENT_SECURITY_POLICY, /script-src 'self';/, "the admin host allows no inline script");
   const headers: Record<string, string> = {};
   await new Promise<void>((resolve) => adminHostPolicy({ path: "/admin", get: () => "admin.test" } as any, { setHeader: (k: string, v: string) => { headers[k] = v; } } as any, () => resolve()));

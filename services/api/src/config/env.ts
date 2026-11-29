@@ -28,13 +28,15 @@ export const PUBLIC_URL = process.env.TRANSF_PUBLIC_URL ?? "";
 /** Where the website (landing, comparisons, legal pages) lives when it is not
  *  this host, e.g. https://zoldhq.com for app.zoldhq.com. Unset: served here. */
 export const WEBSITE_URL = websiteOrigin(process.env.TRANSF_WEBSITE_URL);
-function websiteOrigin(v = ""): string {
+export function websiteOrigin(v = ""): string {
   if (!v.trim()) return "";
+  let u: URL | undefined;
   try {
-    return new URL(v.trim()).origin;
-  } catch {
-    throw new Error("TRANSF_WEBSITE_URL must be a URL such as https://zoldhq.com");
-  }
+    u = new URL(v.trim());
+  } catch {}
+  // mailto: or javascript: parse, with origin "null": every redirect would go to null/<path>.
+  if (!u || !/^https?:$/.test(u.protocol)) throw new Error("TRANSF_WEBSITE_URL must be an http(s) URL such as https://zoldhq.com");
+  return u.origin;
 }
 
 export const USING_LOCAL_RPC = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?($|\/)/.test(RPC_URL);

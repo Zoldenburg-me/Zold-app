@@ -9,7 +9,7 @@ Tick a box only when the thing is on `main` (or, for owner items, done).
 
 ### M1 — Testnet beta is clean (current)
 
-Done when zoldhq.com runs current main and one new tester gets from signup to
+Done when app.zoldhq.com runs current main and one new tester gets from signup to
 an active IBAN and a sent payment in a real browser without help.
 
 - [ ] An issued invoice cannot be deleted: land `x/invoice-no-delete-issued`.
@@ -26,8 +26,7 @@ an active IBAN and a sent payment in a real browser without help.
 - [ ] `/business` Access screen: security and who approves payments on one
       screen, so a company login never needs `/app`.
 - [ ] Agent-payments brief and scope committed, or dropped.
-- [ ] zoldhq.com's lease running current `production`.
-- [x] One full browser run on zoldhq.com: signup, passkey, Safe, recovery
+- [x] One full browser run on the Sepolia testnet: signup, passkey, Safe, recovery
       enrolment, Monerium connect, IBAN, a SEPA send, a payment link paid.
 
 ### M2 — First real euro on Base mainnet

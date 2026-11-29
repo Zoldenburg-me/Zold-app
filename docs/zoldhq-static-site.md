@@ -2,8 +2,7 @@
 
 app.zoldhq.com (Base mainnet, Oracle host) is the only deployment of the app.
 zoldhq.com is the website alone: landing, comparisons, legal pages and 404,
-served from Cloudflare Pages. There is no testnet: the Sepolia lease closed on
-2026-11-29 with every testnet account.
+served from Cloudflare Pages. There is no testnet and no testnet account.
 
 ## The website build
 
