@@ -43,12 +43,13 @@ function renderUserList(root) {
           const safe = u.passkeySafe?.address || u.address;
           const live = u.onboarding?.done?.safe;
           const m = u.monerium;
+          const co = u.companyMonerium; // a company owner's link is the company's
           const state = (Array.isArray(m?.profiles) ? (m.profiles.find((p) => p?.id === m.profileId) || m.profiles[0]) : null)?.state;
           return `<tr class="click" data-user="${esc(u.id)}">
             <td class="who"><b>${esc(u.name || 'Unnamed')}</b><span>${esc(u.email || u.id)}</span></td>
             <td>${stepDots(u.onboarding)}${stagePill(u.onboarding)}</td>
-            <td>${m ? `${profilePill(state)}<span class="sub2">${esc(m.method || 'oauth')}</span>` : u.moneriumRefusal ? pill('bad', 'refused') : pill('dim', 'not connected')}</td>
-            <td>${u.iban ? chip(u.iban) : '<span class="sub2">none</span>'}</td>
+            <td>${m ? `${profilePill(state)}<span class="sub2">${esc(m.method || 'oauth')}</span>` : co?.connectedAt ? `${profilePill(co.profileState)}<span class="sub2">company keys</span>` : u.moneriumRefusal ? pill('bad', 'refused') : pill('dim', 'not connected')}</td>
+            <td>${u.iban ? chip(u.iban) : co?.iban ? `${chip(co.iban)}<span class="sub2">company</span>` : '<span class="sub2">none</span>'}</td>
             <td>${enrolPill(u.recoveryEnrolment?.zoldenburg)}</td>
             <td>${safe && !/^0x0{40}$/.test(safe) ? chip(short(safe)) : '—'} ${live ? pill('good', 'live') : ''}</td>
             <td class="sub2">${esc(fmtWhen(u.createdAt))}</td>
@@ -151,7 +152,7 @@ function renderLive(live) {
   </div>`;
 }
 
-function renderUserMonerium(m, live) {
+function renderUserMonerium(m, live, co) {
   const st = m.stored;
   const c = st.connection;
   return `
@@ -160,11 +161,11 @@ function renderUserMonerium(m, live) {
       <button type="button" class="btn sm ghost" data-raw-monerium>Raw</button></div></div>
       <div class="card-b stack">
         <div class="facts">
-          ${fact('Connection', c ? `${c.method || 'oauth'} · since ${fmtWhen(c.connectedAt)}` : 'not connected')}
+          ${fact('Connection', c ? `${c.method || 'oauth'} · since ${fmtWhen(c.connectedAt)}` : co?.connectedAt ? `company keys (${co.org}) · since ${fmtWhen(co.connectedAt)}` : 'not connected')}
           ${fact('Profile', chip(st.row.profileId), true)}
-          ${fact('Profile state', profilePill(st.row.profileState), true)}
+          ${fact('Profile state', profilePill(st.row.profileState || (c ? undefined : co?.profileState)), true)}
           ${fact('Funding', [st.funding?.status, st.funding?.mode].filter(Boolean).join(' · ') || '—')}
-          ${fact('IBAN', chip(st.row.iban), true)}
+          ${fact('IBAN', chip(st.row.iban || (c ? undefined : co?.iban)), true)}
           ${fact('BIC', st.ibanBic?.bic)}
           ${c?.apiKeys ? fact('API keys', `${c.apiKeys.clientId || ''} · ${c.apiKeys.environment || c.apiKeys.baseUrl || ''}`) : ''}
           ${c?.tokenExpiresAt ? fact('OAuth token expires', fmtWhen(c.tokenExpiresAt)) : ''}
@@ -230,7 +231,7 @@ function renderUserDetail(root, id) {
 
     ${issues.length ? `<section class="card"><div class="card-h"><h2>Open issues</h2></div><div class="issues">${issues.map(issueRow).join('')}</div></section>` : ''}
 
-    ${c.monerium ? renderUserMonerium(c.monerium, c.live) : ''}
+    ${c.monerium ? renderUserMonerium(c.monerium, c.live, u.companyMonerium) : ''}
 
     <section class="card"><div class="card-h"><h2>Transactions</h2><span class="sub">${transactions.length}</span></div>
       ${objTable(transactions, [
