@@ -76,7 +76,6 @@ export const adminHostPolicy: express.RequestHandler = (req, res, next) => {
  * frame-ancestors 'none' because nothing embeds us (the Shopify app is not
  * embedded) and a framed pay or passkey page is a clickjacking surface.
  */
-export { CONTENT_SECURITY_POLICY };
 
 /**
  * The import map index.html and business.html carry inline (a browser will

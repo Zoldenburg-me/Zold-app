@@ -44,7 +44,7 @@ Safe itself) · payment page / request (`/pay`) ·
 crypto deposit via Candide forwarder → optional convert to EURe.
 
 ## Deploy
-zoldhq.com: an Akash lease on the JSON store, Base Sepolia (its dollar token
-is zUSD, see usd-token.ts). app.zoldhq.com: the Oracle host on Postgres, Base
-mainnet (`docs/oracle-host.md`). `TRANSF_CHAIN_ID` selects the chain.
+app.zoldhq.com: the Oracle host on Postgres, Base mainnet
+(`docs/oracle-host.md`), the only deployment. zoldhq.com: the static website on
+Cloudflare Pages (`docs/zoldhq-static-site.md`). `TRANSF_CHAIN_ID` selects the chain.
 `production` branch is built only by `scripts/build-production-branch.sh`.

@@ -252,7 +252,7 @@ Say this plainly rather than letting the surface imply otherwise:
   address, and it reached the earlier owner Safe (the conversion above spent it there).
   No forward from another chain has run, and the minimums and TTL renewal
   run only against a stub (`forwarder:test`, `paylinks:test`). Candide routes
-  nothing on testnets, so zoldhq.com's payment pages show the Safe itself.
+  nothing on testnets, so a testnet deployment's payment pages show the Safe itself.
 - **Importing an existing Safe** (`routes/safe-import.ts`,
   `npm run safe:import-tx`) has run only on Base Sepolia, with a throwaway
   EOA and a software P-256 key standing in for the passkey (2026-09-30, two

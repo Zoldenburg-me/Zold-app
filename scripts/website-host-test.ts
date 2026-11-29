@@ -65,8 +65,9 @@ try {
   assert.equal(nf.status, 404);
   const html = await nf.text();
   assert.match(html, /href="https:\/\/example\.test\/#faq"/);
+  assert.match(html, /href="https:\/\/example\.test\/">Go to the homepage/, "the page's own homepage link leads to the website");
   assert.match(html, /href="\/app"/, "the app's own links stay on this host");
-  assert.doesNotMatch(html, /href="\/(?:#|imprint|legal|privacy|partner-terms|compare)/, "no website link is left relative");
+  assert.doesNotMatch(html, /href="\/(?:"|#|imprint|legal|privacy|partner-terms|compare)/, "no website link is left relative");
   console.log("website host: ok");
 } finally {
   server.close();

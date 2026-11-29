@@ -26,7 +26,6 @@ an active IBAN and a sent payment in a real browser without help.
 - [ ] `/business` Access screen: security and who approves payments on one
       screen, so a company login never needs `/app`.
 - [ ] Agent-payments brief and scope committed, or dropped.
-- [ ] zoldhq.com's lease running current `production`.
 - [ ] One full browser run on zoldhq.com: signup, passkey, Safe, recovery
       enrolment, Monerium connect, IBAN, a SEPA send, a payment link paid.
 

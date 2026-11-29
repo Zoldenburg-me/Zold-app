@@ -31,7 +31,6 @@ import { APP_CONTENT_SECURITY_POLICY, guardianPageCsp } from "../http/policy.js"
 import { TURNKEY } from "../config/turnkey.js";
 import { displayCode, isRequestCode, normaliseCode } from "../payment-requests.js";
 import { absTags, securityTxt, sitemapXml } from "../site-meta.js";
-export { SECURITY_TXT_EXPIRES } from "../site-meta.js";
 
 const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../public");
 const site = path.join(pub, "../site");
@@ -63,7 +62,9 @@ function page(file: string, canonicalPath?: string): express.RequestHandler {
       .readFileSync(path.join(pub, file), "utf8")
       .replace("<!--zold:abs-->", () => absTags(base, canonicalPath))
       .replace("<!--zold:site-nav-->", () => siteChrome("nav.html"))
-      .replace("<!--zold:site-footer-->", () => siteChrome("footer.html"));
+      .replace("<!--zold:site-footer-->", () => siteChrome("footer.html"))
+      // The page's own "homepage" links; this host's / is the app.
+      .replace(/href="\/"/g, () => (websiteElsewhere ? `href="${WEBSITE_URL}/"` : `href="/"`));
     res.type("html").send(html);
   };
 }
