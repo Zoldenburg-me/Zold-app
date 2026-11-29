@@ -968,6 +968,37 @@ try {
   }
 
   {
+    // A payer who saved a page's forwarder address pays after its activation
+    // lapsed, and nobody opened the page since: the deposit waits at the
+    // forwarder until it is activated again, so the scanner renews it.
+    const lapsedAddr = `0x${randomBytes(20).toString("hex")}` as `0x${string}`;
+    const safe = `0x${randomBytes(20).toString("hex")}` as `0x${string}`;
+    const lapsedAt = new Date(Date.now() - 3600_000).toISOString();
+    const lena: any = {
+      ...miriam, passkey: { ...miriam.passkey, credentialId: "cred-l" }, id: randomUUID(), email: "lena@example.com", address: safe, passkeySafe: { status: "active", address: safe },
+      paymentPage: {
+        handle: "lena", depositAddress: lapsedAddr, recipientAddress: safe,
+        forwarder: { provider: "candide", recipient: safe, destinationChainId: 31337, sourceChainIds: [31337], custodialWithdrawer: `0x${"ee".repeat(20)}`, active: true, expiresAt: lapsedAt, activatedAt: nowIso, activationId: randomUUID() },
+        supportedTokens: [{ chainId: 31337, symbol: "USDC", address: addrs().usdc, decimals: 6 }], routesReadAt: nowIso,
+        settlementAsset: "USDC", autoConvert: false, createdAt: nowIso, updatedAt: nowIso,
+      },
+    };
+    await store.addUser(lena);
+    candide.address = lapsedAddr;
+    try {
+      await pollCryptoDepositsOnce();
+      await mintUsdc(lapsedAddr, 7.5);
+      await pollCryptoDepositsOnce();
+      const renewed = (await store.findUser(lena.id))!.paymentPage!.forwarder!;
+      check("a deposit at a lapsed page forwarder is recorded", (await store.list("cryptoDeposits")).some((d) => d.paymentAddress?.toLowerCase() === lapsedAddr.toLowerCase()));
+      check("and the scanner renews the forwarder, so Candide's relayer picks the deposit up",
+        Date.parse(renewed.expiresAt!) > Date.now() && renewed.activatedAt !== nowIso, JSON.stringify(renewed));
+    } finally {
+      candide.address = "";
+    }
+  }
+
+  {
     // A share target that glued the message onto the link.
     const { createPageRouter } = await import("../services/api/src/routes/pages.js");
     const pages = express().use(sendAfterCommit).use(createPageRouter());

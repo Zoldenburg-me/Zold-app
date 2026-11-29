@@ -1046,6 +1046,9 @@ export function createPgStore(database: Database): StoreBackend {
         return s;
       }),
     findUserByHandle: (handle) => first<User>(q, TABLE.users, "page_handle = $1", [handle.trim().toLowerCase()]),
+    // shortcut: no index on the deposit address, so Postgres scans users; add one once users reach the tens of thousands.
+    findUserByDepositAddress: (address) =>
+      first<User>(q, TABLE.users, "lower(doc->'paymentPage'->>'depositAddress') = $1", [address.trim().toLowerCase()]),
     findUser: (id) => first<User>(q, TABLE.users, "id = $1", [id]),
     findOrgByHandle: (handle) => first<Organisation>(q, TABLE.organisations, "page_handle = $1", [handle.trim().toLowerCase()]),
     findQuote: (id) => first<Quote>(q, TABLE.quotes, "id = $1", [id]),
