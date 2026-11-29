@@ -40,6 +40,8 @@ function creationOptions(challenge: string, userId: string, name: string, email:
     user: { id: bufToB64url(Buffer.from(userId)), name: email, displayName: name },
     pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
     authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+    // Only this host's passkeys: a password manager matches an excluded id
+    // whatever its RP ID, so an old host's passkey would block a new one.
     excludeCredentials: exclude.map((id) => ({ type: "public-key", id })),
     timeout: 120_000,
   };
@@ -76,7 +78,7 @@ export function createOperatorAuthRouter() {
     }
     const existing = await store.findOperatorByEmail(e.email);
     const challenge = issueChallenge("operator_enrol", `op:enrol:${e.id}`);
-    res.json(creationOptions(challenge, existing?.id ?? e.id, e.name, e.email, existing?.credentials.map((c) => c.credentialId) ?? []));
+    res.json(creationOptions(challenge, existing?.id ?? e.id, e.name, e.email, (existing ? usable(existing) : []).map((c) => c.credentialId)));
   });
 
   router.post("/admin/auth/enrol", async (req, res) => {
@@ -189,7 +191,7 @@ export function createOperatorAuthRouter() {
     const operator = who ? (await store.findOperator(who.id)) : undefined;
     if (!operator) return res.status(401).json({ error: "operator sign-in required", code: "OPERATOR_SIGN_IN" });
     const challenge = issueChallenge("operator_enrol", `op:add:${operator.id}`);
-    res.json(creationOptions(challenge, operator.id, operator.name, operator.email, operator.credentials.map((c) => c.credentialId)));
+    res.json(creationOptions(challenge, operator.id, operator.name, operator.email, usable(operator).map((c) => c.credentialId)));
   });
 
   /** Adding a passkey is a change: the gate has already checked a fresh

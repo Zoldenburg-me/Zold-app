@@ -526,13 +526,23 @@ await check("passkeys made for another RP ID do not count toward the cap and are
   const before = await req("POST", "/api/admin/auth/login/challenge", {}, { "cf-access-jwt-assertion": thirdJwt });
   assert.equal(before.status, 409, "only passkeys for another host: told to enrol");
   assert.equal(before.body.code, "PASSKEYS_OTHER_HOST");
+  // A password manager matches an excluded id whatever its RP ID, so the old
+  // host's passkeys must not be excluded, or it refuses to save the new one.
+  const enrolOptions = await req("POST", "/api/admin/auth/enrol/challenge",
+    { token: writeEnrolment(dataDir, "Third", "third@example.com") }, { "cf-access-jwt-assertion": thirdJwt });
+  assert.equal(enrolOptions.status, 200, JSON.stringify(enrolOptions.body));
+  assert.deepEqual(enrolOptions.body.excludeCredentials, [], "no other host's passkey is excluded at enrolment");
   const third = await operatorKit({ base: BASE, origin: ADMIN, rpId: "admin.test", dataDir, name: "Third", email: "third@example.com", accessJwt: () => thirdJwt });
   assert.equal(third.operator.id, id, "re-enrols onto the same operator");
   assert.deepEqual((third.operator as any).passkeys.map((p: any) => [p.label, p.usable]), [
     ["Old 1", false], ["Old 2", false], ["Old 3", false], ["Old 4", false], ["Old 5", false], ["Soft key", true],
   ], "every passkey is listed, the other host's marked");
   const c = await req("POST", "/api/admin/auth/login/challenge", {}, { "cf-access-jwt-assertion": thirdJwt });
-  assert.deepEqual(c.body.allowCredentials.map((x: any) => x.id), [(await store.findOperator(id))!.credentials[5].credentialId]);
+  const fresh = (await store.findOperator(id))!.credentials[5].credentialId;
+  assert.deepEqual(c.body.allowCredentials.map((x: any) => x.id), [fresh]);
+  const add = await req("POST", "/api/admin/auth/passkeys/challenge", {}, third.headers());
+  assert.equal(add.status, 200, JSON.stringify(add.body));
+  assert.deepEqual(add.body.excludeCredentials.map((x: any) => x.id), [fresh], "adding a passkey excludes only this host's");
 });
 await check("an operator removes a passkey with a fresh approval, but never their last one for this host", async () => {
   const third = await operatorKit({ base: BASE, origin: ADMIN, rpId: "admin.test", dataDir, name: "Third", email: "third@example.com", accessJwt: () => thirdJwt });
