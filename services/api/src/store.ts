@@ -1108,12 +1108,12 @@ export const jsonCore = {
    * Claim the one submission of a send. Synchronous, like claimAuthorization:
    * two requests carrying the same signature cannot both pass it.
    */
-  claimCryptoSend(id: string) {
+  claimCryptoSend(id: string, userOpHash?: string) {
     const s = db.cryptoSends.find((x) => x.id === id);
     // Past its deadline the link it pays may already read it as never sent.
     if (!s || s.state !== "CREATED" || s.authorizedAt || Date.now() / 1000 > s.deadline) return false;
     const now = new Date().toISOString();
-    Object.assign(s, { state: "SUBMITTED", authorizedAt: now, updatedAt: now });
+    Object.assign(s, { state: "SUBMITTED", authorizedAt: now, updatedAt: now, ...(userOpHash ? { userOpHash } : {}) });
     persist();
     return true;
   },

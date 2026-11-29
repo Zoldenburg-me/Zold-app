@@ -161,6 +161,21 @@ export interface MoneriumRedeemOrder {
   memo?: string;
 }
 
+/** Monerium's counterpart details, for both rails. The country is the
+ *  IBAN's (not the sender's), and the last word is the last name; a company
+ *  name still reaches the payee whole. `recipientIban` is normalised. */
+export function counterpartOf(recipientName: string, recipientIban: string): MoneriumRedeemOrder["counterpart"] {
+  const words = recipientName.split(/\s+/).filter(Boolean);
+  return {
+    identifier: { standard: "iban", iban: recipientIban },
+    details: {
+      firstName: words.slice(0, -1).join(" ") || words[0],
+      lastName: words.length > 1 ? words[words.length - 1] : words[0],
+      country: recipientIban.slice(0, 2),
+    },
+  };
+}
+
 export class MoneriumClient {
   private token: { value: string; expiresAt: number } | null = null;
 

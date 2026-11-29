@@ -32,6 +32,7 @@ import {
   prepareTransferExecution,
   SafeOperationUncertainError,
   SafeVerifierMissingError,
+  passkeySafeOperationHash,
   submitPasskeySafeOperationWithReceipt,
   transferExecutionTransactions,
   userOperationOutcome,
@@ -621,7 +622,9 @@ export function createCryptoSendsRouter({ requireUserSession, ...deps }: CryptoS
               : { error: "you can no longer send from this account — nothing was sent", code: "NOT_SENDER" });
           }
         }
-        if (!(await store.claimCryptoSend(send.id))) {
+        // The hash goes with the claim: a process that dies while waiting for
+        // the receipt leaves a row the receipt sweep can still settle.
+        if (!(await store.claimCryptoSend(send.id, passkeySafeOperationHash(pending.plan, pending.userOperation)))) {
           if ((await store.findCryptoSend(send.id))?.state === "CREATED" && Date.now() / 1000 > send.deadline) return res.status(410).json({ error: "the approval window closed — start the send again" });
           return res.status(409).json({ error: "this send was already submitted" });
         }
@@ -641,9 +644,11 @@ export function createCryptoSendsRouter({ requireUserSession, ...deps }: CryptoS
       } catch (err) {
         // Sent but unconfirmed stays SUBMITTED and keeps counting: it may land.
         const uncertain = err instanceof SafeOperationUncertainError;
-        const done = await store.updateCryptoSend(send.id, {
+        // From SUBMITTED only: the row has its hash since the claim, so the
+        // settle sweep may already have marked it SENT.
+        const done = (await store.updateCryptoSendFrom(send.id, ["SUBMITTED"], {
           ...(uncertain ? { userOpHash: err.userOpHash, error: "sent, not yet confirmed" } : { state: "FAILED", error: redactedMessage(err) }),
-        });
+        })) ?? (await store.findCryptoSend(send.id))!;
         console.error(`crypto send ${send.id}: submission ${uncertain ? "unconfirmed" : "failed"}: ${describeCause(err)}`);
         return res.status(uncertain ? 202 : 502).json(await publicSend(done));
       }

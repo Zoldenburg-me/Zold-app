@@ -686,15 +686,19 @@ const euroIssue = (o: MoneriumOrder) =>
   o.kind === "issue" && isProcessed(o) && o.chain === MONERIUM.chain && String(o.currency ?? "eur").toLowerCase() === "eur";
 
 /** Every processed `issue` order across our profiles — the reconciler's view
- *  of what should have been credited locally. */
-export async function listProcessedIssueOrders(): Promise<MoneriumOrder[]> {
+ *  of what should have been credited locally — and the profiles whose orders
+ *  could not be read, so a gap is reported as one and not as agreement. */
+export async function listProcessedIssueOrders(): Promise<{ orders: MoneriumOrder[]; unread: string[] }> {
   const seen = new Map<string, MoneriumOrder>();
+  const unread: string[] = [];
   for (const profile of moneriumSandboxEnabled() ? (await ourProfileIds()) : []) {
     let list: MoneriumOrder[] = [];
     try {
       list = orderList(await getClient().orders(profile));
-    } catch {
-      continue; // a dead profile must not blind us to the others
+    } catch (err) {
+      // A dead profile must not blind us to the others.
+      unread.push(`profile ${profile}: ${moneriumFailureReason(err)}`);
+      continue;
     }
     for (const o of list) if (euroIssue(o)) seen.set(o.id, o);
   }
@@ -703,14 +707,15 @@ export async function listProcessedIssueOrders(): Promise<MoneriumOrder[]> {
       let list: MoneriumOrder[] = [];
       try {
         list = orderList(await moneriumClientFor(u).orders(profile));
-      } catch {
+      } catch (err) {
+        unread.push(`profile ${profile} on user ${u.id}'s own keys: ${moneriumFailureReason(err)}`);
         continue;
       }
       for (const o of list) if (euroIssue(o)) seen.set(o.id, o);
     }
   }
-  for (const o of (await companyIssueOrders())) if (euroIssue(o)) seen.set(o.id, o);
-  return [...seen.values()];
+  for (const o of (await companyIssueOrders(companyMoneriumClient, (what) => unread.push(what)))) if (euroIssue(o)) seen.set(o.id, o);
+  return { orders: [...seen.values()], unread };
 }
 
 /**
@@ -787,7 +792,10 @@ export async function pollDepositsOnce(): Promise<number> {
  * this keeps a company's keys from feeding orders for someone else's Safe.
  * A company whose keys fail is skipped; the others are still read.
  */
-export async function companyIssueOrders(client: (org: Organisation) => Pick<CompanyMonerium, "orders"> = companyMoneriumClient): Promise<MoneriumOrder[]> {
+export async function companyIssueOrders(
+  client: (org: Organisation) => Pick<CompanyMonerium, "orders"> = companyMoneriumClient,
+  onUnread: (what: string) => void = () => {},
+): Promise<MoneriumOrder[]> {
   const out: MoneriumOrder[] = [];
   for (const { org, safe } of (await companiesWithOwnKeys())) {
     let list: MoneriumOrder[];
@@ -795,6 +803,7 @@ export async function companyIssueOrders(client: (org: Organisation) => Pick<Com
       list = orderList((await client(org).orders(org.monerium!.profile.id)) as Awaited<ReturnType<MoneriumClient["orders"]>>);
     } catch (err: any) {
       console.warn(`monerium: could not read orders for org ${org.id} on its own keys: ${moneriumFailureReason(err)}`);
+      onUnread(`org ${org.id} on its own keys: ${moneriumFailureReason(err)}`);
       continue;
     }
     for (const o of list) if (String(o.address ?? "").toLowerCase() === safe) out.push(o);
@@ -906,8 +915,9 @@ export async function pollRedeemOrdersOnce(): Promise<void> {
         return false;
       });
       if (paid) await writeStatementLines();
-    } catch {
-      // transient — retry next tick
+    } catch (err) {
+      // Retried next tick; logged, so an order that is never readable shows.
+      console.warn(`monerium: redeem order ${t.sepa?.orderId ?? "?"} (transfer ${t.id}) not read: ${moneriumFailureReason(err)}`);
     }
   }
 }

@@ -479,11 +479,6 @@ export function realisedByMonth(disposals: Disposal[], timeZone: string): Realis
     .sort((a, b) => a.month.localeCompare(b.month));
 }
 
-const num = (v: string | undefined, fallback = 0) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-};
-
 // ── Monthly closing balance report ──────────────────────────────────────────
 
 export interface MonthlyBalanceRow {
@@ -500,48 +495,50 @@ export interface MonthlyBalanceRow {
   closingValue?: number;
 }
 
-function monthKey(iso: string): string {
-  return iso.slice(0, 7);
-}
-
 /**
  * Closing balances grouped by month + source + asset, per Gnosis's "Grouped
- * balances by Date + Wallet + Blockchain + Token".
+ * balances by Date + Wallet + Blockchain + Token". Months are the
+ * organisation's (`timeZone`, as realisedByMonth), and the report runs to the
+ * current month unless `to` says otherwise.
  *
  * Months with no activity still emit a row carrying the previous close — a
- * report that omits quiet months looks like the balance vanished.
+ * report that omits quiet months looks like the balance vanished. Sums are
+ * exact: quantities as integers at the series' finest scale, values in cents.
  */
 export function monthlyBalances(
   entries: LedgerEntry[],
-  opts: { from?: string; to?: string } = {},
+  opts: { from?: string; to?: string; timeZone?: string; now?: string } = {},
 ): MonthlyBalanceRow[] {
-  const sorted = [...entries].sort(
-    (a, b) => new Date(a.at).getTime() - new Date(b.at).getTime(),
-  );
+  const timeZone = opts.timeZone ?? "UTC";
+  const readable = entries.filter((e) => DECIMAL_RE.test(e.amount) && Number.isFinite(Date.parse(e.at)));
+  const sorted = readable
+    .map((e) => ({ e, month: monthOf(e.at, timeZone) }))
+    .sort((a, b) => Date.parse(a.e.at) - Date.parse(b.e.at));
   if (!sorted.length) return [];
 
   const sourceId = (e: LedgerEntry) =>
     e.source.kind === "account" ? e.source.accountId : e.source.walletId;
+  const seriesOf = (e: LedgerEntry) => `${sourceId(e)}|${e.chainId ?? ""}|${e.asset.toUpperCase()}`;
 
-  // running[series] = { qty, value }
-  const running = new Map<string, { qty: number; value: number }>();
-  const movement = new Map<string, { in: number; out: number }>();
+  const scale = new Map<string, number>();
   const meta = new Map<string, { source: string; asset: string; chainId?: number }>();
-  const months = new Set<string>();
-
-  for (const e of sorted) {
-    const key = `${sourceId(e)}|${e.chainId ?? ""}|${e.asset.toUpperCase()}`;
-    meta.set(key, {
-      source: sourceId(e),
-      asset: e.asset.toUpperCase(),
-      chainId: e.chainId,
-    });
-    months.add(monthKey(e.at));
+  for (const { e } of sorted) {
+    const key = seriesOf(e);
+    scale.set(key, Math.max(scale.get(key) ?? 0, DECIMAL_RE.exec(e.amount)![1]?.length ?? 0));
+    meta.set(key, { source: sourceId(e), asset: e.asset.toUpperCase(), chainId: e.chainId });
   }
+  const units = (key: string, amount: string) => {
+    const [whole, frac = ""] = amount.split(".");
+    return BigInt(whole + frac.padEnd(scale.get(key)!, "0"));
+  };
+  const quantity = (key: string, v: bigint) => Number(formatUnits(v, scale.get(key)!));
+  const cents = (v: string | undefined) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.round(n * 100) : 0;
+  };
 
-  const allMonths = [...months].sort();
-  const from = opts.from ?? allMonths[0];
-  const to = opts.to ?? allMonths[allMonths.length - 1];
+  const from = opts.from ?? sorted[0].month;
+  const to = opts.to ?? monthOf(opts.now ?? new Date().toISOString(), timeZone);
 
   // Walk every month in range so quiet months carry the balance forward.
   const span: string[] = [];
@@ -553,30 +550,24 @@ export function monthlyBalances(
     }
   }
 
+  const running = new Map<string, { qty: bigint; cents: number }>();
+  const movement = new Map<string, { in: bigint; out: bigint }>();
   const rows: MonthlyBalanceRow[] = [];
   let cursor = 0;
   for (const month of span) {
-    for (const k of movement.keys()) movement.set(k, { in: 0, out: 0 });
-
-    while (cursor < sorted.length && monthKey(sorted[cursor].at) <= month) {
-      const e = sorted[cursor++];
-      if (monthKey(e.at) < month) {
-        // Pre-range activity: fold into the opening balance, emit nothing.
-      }
-      const key = `${sourceId(e)}|${e.chainId ?? ""}|${e.asset.toUpperCase()}`;
-      const cur = running.get(key) ?? { qty: 0, value: 0 };
-      const qty = num(e.amount);
-      const val = num(e.fiatValue);
-      if (e.direction === "in") {
-        cur.qty += qty;
-        cur.value += val;
-      } else {
-        cur.qty -= qty;
-        cur.value -= val;
-      }
+    movement.clear();
+    // Activity before `from` folds into the opening balance and emits nothing.
+    while (cursor < sorted.length && sorted[cursor].month <= month) {
+      const { e, month: at } = sorted[cursor++];
+      const key = seriesOf(e);
+      const cur = running.get(key) ?? { qty: 0n, cents: 0 };
+      const qty = units(key, e.amount);
+      const sign = e.direction === "in" ? 1n : -1n;
+      cur.qty += sign * qty;
+      cur.cents += Number(sign) * cents(e.fiatValue);
       running.set(key, cur);
-      if (monthKey(e.at) === month) {
-        const mv = movement.get(key) ?? { in: 0, out: 0 };
+      if (at === month) {
+        const mv = movement.get(key) ?? { in: 0n, out: 0n };
         if (e.direction === "in") mv.in += qty;
         else mv.out += qty;
         movement.set(key, mv);
@@ -586,16 +577,16 @@ export function monthlyBalances(
     if (month < from) continue;
     for (const [key, bal] of running) {
       const m = meta.get(key)!;
-      const mv = movement.get(key) ?? { in: 0, out: 0 };
+      const mv = movement.get(key) ?? { in: 0n, out: 0n };
       rows.push({
         month,
         source: m.source,
         chainId: m.chainId,
         asset: m.asset,
-        closingQuantity: bal.qty,
-        inQuantity: mv.in,
-        outQuantity: mv.out,
-        closingValue: bal.value || undefined,
+        closingQuantity: quantity(key, bal.qty),
+        inQuantity: quantity(key, mv.in),
+        outQuantity: quantity(key, mv.out),
+        closingValue: bal.cents ? bal.cents / 100 : undefined,
       });
     }
   }
@@ -607,7 +598,8 @@ export function monthlyBalances(
 function csvCell(v: unknown): string {
   const s = v === undefined || v === null ? "" : String(v);
   // Keeps an exported memo from executing in someone's spreadsheet (csv-safe.ts).
-  const safe = formulaSafe(s);
+  // A number is never a formula: -5 stays a number, not the text '-5.
+  const safe = typeof v === "number" ? s : formulaSafe(s);
   return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 

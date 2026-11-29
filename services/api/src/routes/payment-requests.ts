@@ -11,7 +11,7 @@ import { wrap } from "./util.js";
 import { usdToken } from "../usd-token.js";
 import express from "express";
 import { randomUUID } from "node:crypto";
-import { CHAIN_ID, IS_PRODUCTION, MONERIUM, PAYMENT_REQUESTS, PUBLIC_URL, RESOLVE_MAX_ATTEMPTS } from "../config.js";
+import { CHAIN_ID, IS_PRODUCTION, MONERIUM, PAYMENT_REQUESTS, PUBLIC_URL, RESOLVE_MAX_ATTEMPTS, RESOLVE_RETRY_BASE_MS } from "../config.js";
 import { store, type CryptoDeposit, type OutboxRow, type User } from "../store.js";
 import {
   buildBankSettlement,
@@ -902,6 +902,9 @@ export async function sweepPaymentRequests(now = new Date()): Promise<{ expired:
     // A merchant link's request is the checkout service's to settle.
     if (r.state === "PAID" && r.source.kind !== "app" && r.source.kind !== "api" && !r.source.resolvedAt && !r.source.linkId) {
       if ((r.source.resolveAttempts ?? 0) >= RESOLVE_MAX_ATTEMPTS) continue;
+      // Back off after a failure: 1, 2, 4 … minutes from the last try.
+      const tried = r.source.resolveTriedAt ? Date.parse(r.source.resolveTriedAt) : 0;
+      if (now.getTime() < tried + RESOLVE_RETRY_BASE_MS * 2 ** Math.max(0, (r.source.resolveAttempts ?? 1) - 1)) continue;
       for (const hook of paidHooks) {
         try {
           await hook(r);
