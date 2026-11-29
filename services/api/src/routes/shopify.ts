@@ -876,5 +876,3 @@ export function createShopifyRouter(requireSession: SessionResolver): express.Ro
 
   return router;
 }
-
-export { ShopifyApiError };
