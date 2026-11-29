@@ -37,7 +37,9 @@ const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../publi
 const site = path.join(pub, "../site");
 const base = PUBLIC_URL.replace(/\/+$/, "");
 /** The website lives on its own host (TRANSF_WEBSITE_URL): this one serves the app only. */
-const websiteElsewhere = WEBSITE_URL !== "" && WEBSITE_URL !== base;
+const websiteElsewhere = WEBSITE_URL !== "" && WEBSITE_URL !== (URL.canParse(base) ? new URL(base).origin : "");
+/** Every path of the website, with or without .html, any case, trailing slash or not. */
+const WEBSITE_PAGE = /^\/(?:landing\.html|(?:imprint|legal|partner-terms|privacy)(?:\.html)?|compare(?:\/[^/]+)?)\/?$/i;
 
 /** Side-by-side pages, one per provider, served from public/compare/. */
 const COMPARISONS = ["qonto", "revolut-business", "holyheld"];
@@ -98,8 +100,13 @@ export function createPageRouter() {
   if (websiteElsewhere) {
     // One copy of each website page, on the website's host. This host's root is the app.
     router.get("/", (_req, res) => res.redirect(302, "/app"));
-    router.get(["/landing.html", "/imprint", "/legal", "/partner-terms", "/privacy", "/compare", "/compare/*"], (req, res) =>
-      res.redirect(301, WEBSITE_URL + (req.path === "/landing.html" ? "/" : req.path === "/compare" ? "/compare/qonto" : req.originalUrl)));
+    router.get(WEBSITE_PAGE, (req, res) => {
+      const p = req.path.toLowerCase().replace(/\/$/, "").replace(/\.html$/, "");
+      const query = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
+      // /compare picks a comparison, as on the website: temporary.
+      if (p === "/compare") return res.redirect(302, `${WEBSITE_URL}/compare/qonto${query}`);
+      res.redirect(301, WEBSITE_URL + (p === "/landing" ? "/" : p) + query);
+    });
   }
   router.get(["/", "/landing.html"], page("landing.html", "/"));
   router.get("/imprint", page("imprint.html", "/imprint"));

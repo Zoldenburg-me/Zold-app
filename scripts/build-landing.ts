@@ -38,8 +38,9 @@ const PAGES: Record<string, string | undefined> = {
   "404.html": undefined,
 };
 
-/** Paths the app serves; on zoldhq.com each goes to the same path on the app's host. */
-const APP_PATHS = ["/app", "/business", "/admin", "/guardian", "/recovery", "/faucet", "/pay", "/r", "/v", "/invoice", "/send"];
+/** Paths the app serves; on zoldhq.com each goes to the same path on the app's host.
+ *  /pay is not here: see _redirects. */
+const APP_PATHS = ["/app", "/business", "/admin", "/guardian", "/recovery", "/faucet", "/r", "/v", "/invoice", "/send"];
 /** An href into the app: /app or /business, then the end of the path segment. */
 const APP_LINK = /(href=["']?)\/(app|business)(?=[/#?"'\s>])/g;
 
@@ -117,21 +118,25 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil((async () => {
   for (const k of await caches.keys()) await caches.delete(k);
   await self.registration.unregister();
-  for (const c of await self.clients.matchAll({ type: "window" })) c.navigate(c.url);
+  for (const c of await self.clients.matchAll({ type: "window" })) c.navigate(c.url).catch(() => {});
 })()));
 `);
 
-// Every app path, including links already shared from zoldhq.com, goes to the
-// app's host with its path and query. A testnet account or link does not exist
-// there; the app draws its own not-found.
+// App paths, including links already shared from zoldhq.com, go to the app's
+// host with their path and query (302: the layout may still change). Codes,
+// slugs and tokens are random, so a testnet one finds nothing on mainnet.
+// A bare /pay/<handle> is NOT forwarded: handles are chosen by users and
+// unique per database, so a testnet handle can belong to a different real
+// merchant on mainnet. It gets the static 404; a request code under it
+// (/pay/<handle>/<code>) still goes on, where a wrong pair is a 404.
 write("_redirects", [
   "/landing.html / 301",
   "/compare /compare/qonto 302",
-  "/compare/ /compare/qonto 302",
   "/favicon.ico /icons/icon-192.png 301",
-  `/guardian.html ${APP}/guardian 301`,
-  `/recovery.html ${APP}/recovery 301`,
-  ...APP_PATHS.flatMap((p) => [`${p} ${APP}${p} 301`, `${p}/* ${APP}${p}/:splat 301`]),
+  `/guardian.html ${APP}/guardian 302`,
+  `/recovery.html ${APP}/recovery 302`,
+  `/pay/:handle/:code ${APP}/pay/:handle/:code 302`,
+  ...APP_PATHS.flatMap((p) => [`${p} ${APP}${p} 302`, `${p}/* ${APP}${p}/:splat 302`]),
 ].join("\n") + "\n");
 
 fs.rmSync(out, { recursive: true, force: true });

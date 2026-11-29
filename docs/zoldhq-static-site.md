@@ -28,10 +28,12 @@ tags, sitemap, security.txt and CSP from the API's `site-meta.ts`, and:
 - writes a `sw.js` that deletes the testnet app's service worker caches and
   unregisters it, for browsers that used the app on zoldhq.com;
 - writes `_redirects`: `/app`, `/business`, `/admin`, `/guardian`, `/recovery`,
-  `/faucet`, `/pay`, `/r`, `/v`, `/invoice`, `/send` and everything under them,
-  plus `/guardian.html` and `/recovery.html`, go to the same path on
-  app.zoldhq.com (301). A testnet link finds nothing there and gets the app's
-  own not-found.
+  `/faucet`, `/r`, `/v`, `/invoice`, `/send` and everything under them,
+  `/pay/<handle>/<code>`, `/guardian.html` and `/recovery.html` go to the same
+  path on app.zoldhq.com (302). Their codes, slugs and tokens are random, so a
+  testnet one finds nothing there. A bare `/pay/<handle>` stays on the static
+  404: handles are chosen by users, so a testnet handle can name a different
+  real merchant on mainnet.
 
 It fails on an unfilled marker, a relative app link, a test-mode line, or an
 asset that is missing or outside `public/`. `npm run check` runs it.
@@ -40,8 +42,8 @@ asset that is missing or outside `public/`. `npm run check` runs it.
 
 With `TRANSF_WEBSITE_URL=https://zoldhq.com` the API answers `/` with a 302 to
 `/app`, sends `/imprint`, `/legal`, `/privacy`, `/partner-terms`, `/compare/*`
-and `/landing.html` to the same path on zoldhq.com (301; bare `/compare` to
-`/compare/qonto`), serves no sitemap, and points the 404 page's nav and footer
+(with or without `.html`, in any case) and `/landing.html` to the same path on
+zoldhq.com with the query (301; bare `/compare` to `/compare/qonto`, 302), serves no sitemap, and points the 404 page's nav and footer
 at zoldhq.com (`scripts/website-host-test.ts`). Unset, the API serves the
 website itself, as on a laptop.
 
@@ -58,7 +60,9 @@ the list commands; nothing below needs a secret on the command line.
    npx wrangler pages deploy dist/zoldhq.com --project-name zoldhq --branch main
    ```
    Check `https://zoldhq.pages.dev`: pages render, "Log in" opens
-   app.zoldhq.com/app, `/app/x?y=1` lands on `https://app.zoldhq.com/app/x?y=1`.
+   app.zoldhq.com/app, `/app/x?y=1` lands on `https://app.zoldhq.com/app/x?y=1`,
+   `/pay/alice` is the 404, and `curl -sI https://zoldhq.pages.dev/` shows
+   `referrer-policy: no-referrer`.
 2. **Mainnet env** on the Oracle host, `/etc/zold/mainnet.env`
    (`docs/oracle-host.md`): add `TRANSF_WEBSITE_URL=https://zoldhq.com` and
    restart. `ADMIN_ORIGIN` stays `https://op.zoldhq.com`.

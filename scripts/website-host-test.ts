@@ -29,7 +29,12 @@ try {
     ["/legal", "https://example.test/legal"],
     ["/privacy?x=1", "https://example.test/privacy?x=1"],
     ["/partner-terms", "https://example.test/partner-terms"],
-    ["/compare", "https://example.test/compare/qonto"],
+    ["/compare/qonto?x=1", "https://example.test/compare/qonto?x=1"],
+    ["/compare/qonto/", "https://example.test/compare/qonto"],
+    ["/compare/qonto.html", "https://example.test/compare/qonto"],
+    ["/imprint.html", "https://example.test/imprint"],
+    ["/Imprint", "https://example.test/imprint"],
+    ["/PRIVACY.HTML?a=b", "https://example.test/privacy?a=b"],
     ["/compare/qonto", "https://example.test/compare/qonto"],
     ["/landing.html", "https://example.test/"],
   ]) {
@@ -38,6 +43,11 @@ try {
     assert.equal(r.headers.get("location"), to, from);
   }
 
+  for (const from of ["/compare", "/compare/"]) {
+    r = await get(from);
+    assert.equal(r.status, 302, from);
+    assert.equal(r.headers.get("location"), "https://example.test/compare/qonto", from);
+  }
   assert.equal((await get("/app")).status, 200);
   assert.equal((await get("/sitemap.xml")).status, 404);
   assert.doesNotMatch(await (await get("/robots.txt")).text(), /Sitemap:/);
