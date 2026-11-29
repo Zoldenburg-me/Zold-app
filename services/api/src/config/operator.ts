@@ -36,8 +36,8 @@ export const OPERATOR = {
   /** Operator passkeys belong to the admin host alone, not to the app's
    *  RP_ID: an operator passkey is never one a user-app page could ask for. */
   rpId: hostOf(explicitAdminOrigin || SECURITY.origins[0] || ""),
-  /** Every deployment but the local hardhat stack (zoldhq.com included,
-   *  whatever its production flag): the dashboard runs only on its own
+  /** Every deployment but the local hardhat stack, whatever its production
+   *  flag: the dashboard runs only on its own
    *  origin, behind Cloudflare Access. */
   hardened: IS_PRODUCTION || !LOOKS_LOCAL,
   accessTeamHost: accessHost(process.env.CF_ACCESS_TEAM_DOMAIN ?? ""),
@@ -58,7 +58,7 @@ if (explicitAdminOrigin) {
   try {
     u = new URL(explicitAdminOrigin);
   } catch {
-    throw new Error("ADMIN_ORIGIN must be an origin such as https://admin.zoldhq.com");
+    throw new Error("ADMIN_ORIGIN must be an origin such as https://ops.zoldhq.com");
   }
   if (u.origin !== explicitAdminOrigin) {
     throw new Error(`ADMIN_ORIGIN must be an origin only, written as the browser writes it: ${u.origin} (lowercase host, no default port, no path)`);
