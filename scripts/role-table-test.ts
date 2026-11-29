@@ -55,6 +55,7 @@ const KEYS: Record<string, string[]> = {
   wallets: ["wallets.manage"],
   members: ["members.invite", "members.update"],
   accounts: ["accounts.open"],
+  profile: ["org.update"],
 };
 
 await t("queue and sign, role × entity, on the server and the client", () => {
