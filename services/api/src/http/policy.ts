@@ -10,6 +10,7 @@ import { CHECKOUT_SERVICE, IS_PRODUCTION, OPERATOR, SECURITY } from "../config.j
 import { checkoutCredentialFor } from "../checkout-service.js";
 import { operatorBucketId } from "./guards.js";
 import { bearerToken } from "./sessions.js";
+import { CONTENT_SECURITY_POLICY } from "../site-meta.js";
 
 /**
  * State-changing requests from foreign origins are refused outright; allowed
@@ -75,20 +76,7 @@ export const adminHostPolicy: express.RequestHandler = (req, res, next) => {
  * frame-ancestors 'none' because nothing embeds us (the Shopify app is not
  * embedded) and a framed pay or passkey page is a clickjacking surface.
  */
-export const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "connect-src 'self'",
-  "worker-src 'self'",
-  "manifest-src 'self'",
-  "object-src 'none'",
-  "base-uri 'none'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-].join("; ");
+export { CONTENT_SECURITY_POLICY };
 
 /**
  * The import map index.html and business.html carry inline (a browser will

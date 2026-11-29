@@ -35,6 +35,8 @@ const scripts = [
   "turnkey:test",
   "turnkey-page:test",
   "security-txt:test",
+  "website-host:test",
+  "build:landing",
   "turnkey-recovery:test",
   "documents:test",
   "paylinks:test",

@@ -26,14 +26,20 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { OPERATOR, PUBLIC_URL } from "../config.js";
+import { OPERATOR, PUBLIC_URL, WEBSITE_URL } from "../config.js";
 import { APP_CONTENT_SECURITY_POLICY, guardianPageCsp } from "../http/policy.js";
 import { TURNKEY } from "../config/turnkey.js";
 import { displayCode, isRequestCode, normaliseCode } from "../payment-requests.js";
+import { absTags, securityTxt, sitemapXml } from "../site-meta.js";
+export { SECURITY_TXT_EXPIRES } from "../site-meta.js";
 
 const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../public");
 const site = path.join(pub, "../site");
 const base = PUBLIC_URL.replace(/\/+$/, "");
+/** The website lives on its own host (TRANSF_WEBSITE_URL): this one serves the app only. */
+const websiteElsewhere = WEBSITE_URL !== "" && WEBSITE_URL !== (URL.canParse(base) ? new URL(base).origin : "");
+/** Every path of the website, with or without .html, any case, trailing slash or not. */
+const WEBSITE_PAGE = /^\/(?:landing\.html|(?:imprint|legal|partner-terms|privacy)(?:\.html)?|compare(?:\/[^/]+)?)\/?$/i;
 
 /** Side-by-side pages, one per provider, served from public/compare/. */
 const COMPARISONS = ["qonto", "revolut-business", "holyheld"];
@@ -42,23 +48,11 @@ const COMPARISONS = ["qonto", "revolut-business", "holyheld"];
  *  the legal pages. Everything else is an app screen or a credential-bearing link. */
 const INDEXABLE = ["/", ...COMPARISONS.map((c) => `/compare/${c}`), "/imprint", "/legal", "/partner-terms", "/privacy"];
 
-/** RFC 9116 allows at most a year ahead. */
-export const SECURITY_TXT_EXPIRES = "2027-10-26T00:00:00.000Z";
-
-const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-
-function absTags(canonicalPath?: string): string {
-  const tags = [
-    `<meta property="og:image" content="${attr(`${base}/og-image.png`)}" />`,
-    `<meta property="og:image:width" content="1200" />`,
-    `<meta property="og:image:height" content="630" />`,
-    `<meta name="twitter:image" content="${attr(`${base}/og-image.png`)}" />`,
-  ];
-  if (base && canonicalPath) {
-    tags.push(`<link rel="canonical" href="${attr(base + canonicalPath)}" />`);
-    tags.push(`<meta property="og:url" content="${attr(base + canonicalPath)}" />`);
-  }
-  return tags.join("\n");
+/** The shared nav and footer. With the website elsewhere, its links (not the
+ *  app's) point there, so the 404 page on the app host leads back to it. */
+function siteChrome(file: string): string {
+  const html = fs.readFileSync(path.join(site, file), "utf8");
+  return websiteElsewhere ? html.replace(/href="\/(?!(?:app|business)[/#?"])/g, `href="${WEBSITE_URL}/`) : html;
 }
 
 /** Read once, fill the marker, serve from memory. */
@@ -67,9 +61,9 @@ function page(file: string, canonicalPath?: string): express.RequestHandler {
   return (_req, res) => {
     html ??= fs
       .readFileSync(path.join(pub, file), "utf8")
-      .replace("<!--zold:abs-->", absTags(canonicalPath))
-      .replace("<!--zold:site-nav-->", () => fs.readFileSync(path.join(site, "nav.html"), "utf8"))
-      .replace("<!--zold:site-footer-->", () => fs.readFileSync(path.join(site, "footer.html"), "utf8"));
+      .replace("<!--zold:abs-->", () => absTags(base, canonicalPath))
+      .replace("<!--zold:site-nav-->", () => siteChrome("nav.html"))
+      .replace("<!--zold:site-footer-->", () => siteChrome("footer.html"));
     res.type("html").send(html);
   };
 }
@@ -103,6 +97,17 @@ export function notFound(): express.RequestHandler {
 export function createPageRouter() {
   const router = express.Router();
 
+  if (websiteElsewhere) {
+    // One copy of each website page, on the website's host. This host's root is the app.
+    router.get("/", (_req, res) => res.redirect(302, "/app"));
+    router.get(WEBSITE_PAGE, (req, res) => {
+      const p = req.path.toLowerCase().replace(/\/$/, "").replace(/\.html$/, "");
+      const query = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
+      // /compare picks a comparison, as on the website: temporary.
+      if (p === "/compare") return res.redirect(302, `${WEBSITE_URL}/compare/qonto${query}`);
+      res.redirect(301, WEBSITE_URL + (p === "/landing" ? "/" : p) + query);
+    });
+  }
   router.get(["/", "/landing.html"], page("landing.html", "/"));
   router.get("/imprint", page("imprint.html", "/imprint"));
   router.get("/legal", page("legal.html", "/legal"));
@@ -129,28 +134,20 @@ export function createPageRouter() {
       "Disallow: /guardian",
       "Disallow: /recovery",
     ];
-    if (base) lines.push("", `Sitemap: ${base}/sitemap.xml`);
+    if (base && !websiteElsewhere) lines.push("", `Sitemap: ${base}/sitemap.xml`);
     res.type("text/plain").send(lines.join("\n") + "\n");
   });
 
   // RFC 9116. Renew Expires before it passes; security-txt:test fails once it has.
   router.get("/.well-known/security.txt", (_req, res) => {
-    res.type("text/plain").send([
-      "Contact: mailto:security@zoldhq.com",
-      `Expires: ${SECURITY_TXT_EXPIRES}`,
-      "Policy: https://github.com/Zoldenburg-me/Zold-app/blob/main/SECURITY.md",
-      "Preferred-Languages: en, de",
-    ].join("\n") + "\n");
+    res.type("text/plain").send(securityTxt());
   });
 
   router.get("/sitemap.xml", (_req, res, next) => {
     // A sitemap of relative urls is invalid, and the Host header is the
     // caller's to write — no public url, no sitemap.
-    if (!base) return next();
-    const urls = INDEXABLE.map((p) => `  <url><loc>${attr(base + p)}</loc></url>`).join("\n");
-    res
-      .type("application/xml")
-      .send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
+    if (!base || websiteElsewhere) return next();
+    res.type("application/xml").send(sitemapXml(base, INDEXABLE));
   });
 
   router.get("/favicon.ico", (_req, res) => res.redirect(301, "/icons/icon-192.png"));
