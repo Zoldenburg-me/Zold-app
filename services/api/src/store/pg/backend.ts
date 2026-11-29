@@ -959,6 +959,15 @@ export function createPgStore(database: Database): StoreBackend {
         await syncOperatorCredentials(t, o);
         return o;
       }),
+    removeOperatorCredential: (operatorId, credentialId) =>
+      tx(async (t) => {
+        const o = await locked<Operator>(t, TABLE.operators, operatorId);
+        if (!o || !o.credentials.some((c) => c.credentialId === credentialId)) throw new Error(`unknown operator credential ${credentialId}`);
+        o.credentials = o.credentials.filter((c) => c.credentialId !== credentialId);
+        await save(t, TABLE.operators, o);
+        await syncOperatorCredentials(t, o);
+        return o;
+      }),
     recordOperatorCredentialUse: (operatorId, credentialId, signCount) =>
       tx(async (t) => {
         const o = await locked<Operator>(t, TABLE.operators, operatorId);

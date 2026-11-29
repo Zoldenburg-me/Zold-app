@@ -47,7 +47,7 @@ async function addPasskey() {
     const body = JSON.stringify({ label, ...(await createOperatorPasskey(o)) });
     const approval = await approveChange('/api/admin/auth/passkeys', 'POST', body);
     const r = await api('/api/admin/auth/passkeys', { method: 'POST', body, headers: { 'X-Operator-Step-Up': approval } });
-    viewRoot.insertAdjacentHTML('afterbegin', `<div class="note">Passkey added. You now have ${esc(r.operator.passkeys.length)}.</div>`);
+    viewRoot.insertAdjacentHTML('afterbegin', `<div class="note">Passkey added. You now have ${esc(r.operator.passkeys.filter((p) => p.usable).length)} for this admin host.</div>`);
   } catch (err) { showProblem(err); }
 }
 

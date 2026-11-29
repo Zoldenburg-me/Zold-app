@@ -985,6 +985,14 @@ export const jsonCore = {
     persist();
     return o;
   },
+  /** Takes one passkey off an operator; the caller decides whether it may. */
+  removeOperatorCredential(operatorId: string, credentialId: string) {
+    const o = db.operators.find((x) => x.id === operatorId);
+    if (!o || !o.credentials.some((c) => c.credentialId === credentialId)) throw new Error(`unknown operator credential ${credentialId}`);
+    o.credentials = o.credentials.filter((c) => c.credentialId !== credentialId);
+    persist();
+    return o;
+  },
   /** The sign counter and last use, after a verified assertion. */
   recordOperatorCredentialUse(operatorId: string, credentialId: string, signCount: number) {
     const o = db.operators.find((x) => x.id === operatorId);

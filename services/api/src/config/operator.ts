@@ -60,7 +60,11 @@ if (explicitAdminOrigin) {
   } catch {
     throw new Error("ADMIN_ORIGIN must be an origin such as https://admin.zoldhq.com");
   }
-  if (u.origin !== explicitAdminOrigin) throw new Error("ADMIN_ORIGIN must be an origin only: scheme, host and port, no path");
+  if (u.origin !== explicitAdminOrigin) {
+    throw new Error(`ADMIN_ORIGIN must be an origin only, written as the browser writes it: ${u.origin} (lowercase host, no default port, no path)`);
+  }
+  // WebAuthn takes a domain as the RP ID, never an IP address.
+  if (/^[\d.]+$|^\[/.test(u.hostname)) throw new Error("ADMIN_ORIGIN must name a host, not an IP address: operator passkeys need a domain");
   // The host policy compares against the Host header with its dot stripped: a dotted origin would match nothing.
   if (u.hostname.endsWith(".")) throw new Error("ADMIN_ORIGIN must not end in a dot");
 }
