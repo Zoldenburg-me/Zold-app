@@ -140,6 +140,9 @@ async function planLines(draft: DraftPayment): Promise<{ plans: PlannedLine[]; p
     }
     // A line that pays an invoice pays all of it: the invoice is marked paid
     // when the line is sent, so a smaller amount would close it unpaid.
+    // The invoice rides the payout (its row, the statement's link, the
+    // reference) only while this run is its payment: PAYING for this draft.
+    let paysInvoice = false;
     if (line.invoiceId) {
       const invoice = await store.findInvoice(line.invoiceId);
       const total = invoice && invoice.orgId === draft.orgId && invoice.currency === "EUR" ? eurOf(invoice.total) : null;
@@ -149,7 +152,8 @@ async function planLines(draft: DraftPayment): Promise<{ plans: PlannedLine[]; p
       }
       // As a backed account's run does (drafts.ts): an edited account must
       // not close the invoice either.
-      const off = invoice!.state === "PAYING" && invoice!.payment?.draftId === draft.id ? bankLineProblem(invoice!, line, iban) : undefined;
+      paysInvoice = invoice!.state === "PAYING" && invoice!.payment?.draftId === draft.id;
+      const off = paysInvoice ? bankLineProblem(invoice!, line, iban) : undefined;
       if (off) {
         problems.push({ lineId: line.id, reason: off });
         continue;
@@ -162,7 +166,7 @@ async function planLines(draft: DraftPayment): Promise<{ plans: PlannedLine[]; p
       problems.push({ lineId: line.id, reason: "Another line pays the same amount to the same IBAN. Combine them into one line, or pay one in a separate run." });
       continue;
     }
-    plans.push({ lineId: line.id, recipientName: name, recipientIban: iban, amountEur, ...(line.invoiceId ? { invoiceId: line.invoiceId } : {}) });
+    plans.push({ lineId: line.id, recipientName: name, recipientIban: iban, amountEur, ...(paysInvoice ? { invoiceId: line.invoiceId } : {}) });
   }
   return { plans, problems };
 }

@@ -189,11 +189,12 @@ export function createTurnkeyRecoveryRouter({
         const added = await store.tx(async () => {
           await store.lockUser(user.id);
           const live = await liveTurnkeyRequests(user.id);
-          // Re-checked under the lock: one may have entered its waiting period since.
+          // Re-checked under the lock: one may have entered its waiting period
+          // since. This narrows the window, it does not close it: endRelay and
+          // the chain sync move a request to GRACE_PERIOD without this lock. A
+          // start that slips past only fails at relay (the module holds one recovery).
           if (live.some((r) => r.status === "GRACE_PERIOD" || r.status === "RELAYING")) return "UNDER_WAY" as const;
-          const waiting = live
-            .filter((r) => r.status !== "GRACE_PERIOD" && r.status !== "RELAYING")
-            .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+          const waiting = live.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
           if (waiting.length >= MAX_OPEN) {
             const spare = waiting.find((r) => r.status === "PASSKEY_PENDING");
             if (!spare || !(await store.updateRecoveryRequestFrom(spare.id, ["PASSKEY_PENDING"], { status: "EXPIRED" }))) return undefined;
@@ -272,7 +273,7 @@ export function createTurnkeyRecoveryRouter({
         if (current?.status !== "PASSKEY_PENDING") return { current };
         // Lapsed during the ceremony: it expires, it does not move on.
         if (Date.now() >= Date.parse(current.expiresAt)) {
-          return { current: (await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], { status: "EXPIRED" })) ?? current };
+          return { current: (await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], { status: "EXPIRED" })) ?? current, lapsed: true };
         }
         return { updated: await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], {
           status: "REVIEW_PENDING",
@@ -287,6 +288,7 @@ export function createTurnkeyRecoveryRouter({
       });
       if (!written.updated) {
         const current = written.current;
+        if (written.lapsed) return res.status(410).json({ ...(current ? heldView(current) : {}), error: "this recovery expired — start again" });
         return res.status(409).json({ ...(current ? heldView(current) : {}), error: `recovery is ${current?.status ?? "gone"}` });
       }
       res.json(heldView(written.updated));

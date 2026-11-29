@@ -745,6 +745,19 @@ try {
     assert.deepEqual(Object.fromEntries(rows.map((p) => [p.recipientIban, p.invoiceId ?? null])), { [PAYEES[0].iban]: "inv_row", [PAYEES[1].iban]: null });
   });
 
+  await check("a line naming an invoice this run is not the payment of puts no invoice on its row", async () => {
+    await reset();
+    await store.addInvoice({ id: "inv_stray", orgId: "org_co", direction: "incoming", linkTokenHash: "h_inv_stray", state: "SUBMITTED", supplier: { name: "Bob GmbH", invoiceNumber: "RE-10" }, lines: [], currency: "EUR", total: "25.00", payTo: { kind: "bank", bank: { iban: PAYEES[0].iban } }, createdByMemberId: "m_pia", createdAt: now, updatedAt: now } as any);
+    const id = await invoiceDraft([{ contactId: "c_bob", invoiceId: "inv_stray", destination: { kind: "bank", bankAccountId: "c_bob_b", displayName: "Bob GmbH" }, asset: "EUR", amount: "25" }]);
+    // A draft saved before the PAYING rule: it names the invoice, which is not PAYING for it.
+    await store.updateInvoice("inv_stray", { state: "SUBMITTED", payment: undefined } as any);
+    assert.equal((await run(id)).status, 201);
+    const rows = await payouts();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].invoiceId, undefined, "the statement must not book this payout as paying the invoice");
+    assert.equal((await store.findInvoice("inv_stray"))!.state, "SUBMITTED");
+  });
+
   await check("New payment offers a company the account its run pays from: live, on its Safe, IBAN issued", async () => {
     const homeModel: any = await import(pathToFileURL(path.join(ROOT, "services/api/public/business/home-model.js")).href);
     const ok = { id: "a", status: "active", address: SAFE, identifier: { iban: IBAN } };
