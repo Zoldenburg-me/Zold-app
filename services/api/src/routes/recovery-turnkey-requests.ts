@@ -188,9 +188,13 @@ export function createTurnkeyRecoveryRouter({
         // is expired only while it still has no passkey.
         const added = await store.tx(async () => {
           await store.lockUser(user.id);
-          const waiting = (await liveTurnkeyRequests(user.id))
-            .filter((r) => r.status !== "GRACE_PERIOD" && r.status !== "RELAYING")
-            .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+          const live = await liveTurnkeyRequests(user.id);
+          // Re-checked under the lock: one may have entered its waiting period
+          // since. This narrows the window, it does not close it: endRelay and
+          // the chain sync move a request to GRACE_PERIOD without this lock. A
+          // start that slips past only fails at relay (the module holds one recovery).
+          if (live.some((r) => r.status === "GRACE_PERIOD" || r.status === "RELAYING")) return "UNDER_WAY" as const;
+          const waiting = live.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
           if (waiting.length >= MAX_OPEN) {
             const spare = waiting.find((r) => r.status === "PASSKEY_PENDING");
             if (!spare || !(await store.updateRecoveryRequestFrom(spare.id, ["PASSKEY_PENDING"], { status: "EXPIRED" }))) return undefined;
@@ -213,6 +217,12 @@ export function createTurnkeyRecoveryRouter({
           await store.addRecoveryRequest(fresh);
           return fresh;
         });
+        if (added === "UNDER_WAY") {
+          return res.status(409).json({
+            error: "a recovery of this account is already under way — continue it in the browser that started it",
+            code: "RECOVERY_IN_PROGRESS",
+          });
+        }
         if (!added) {
           return res.status(429).json({ error: "too many recoveries of this account are waiting — try again in an hour", code: "TOO_MANY_RECOVERIES" });
         }
@@ -261,6 +271,10 @@ export function createTurnkeyRecoveryRouter({
         await store.lockUser(request.userId);
         const current = await store.findRecoveryRequest(request.id);
         if (current?.status !== "PASSKEY_PENDING") return { current };
+        // Lapsed during the ceremony: it expires, it does not move on.
+        if (Date.now() >= Date.parse(current.expiresAt)) {
+          return { current: (await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], { status: "EXPIRED" })) ?? current, lapsed: true };
+        }
         return { updated: await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], {
           status: "REVIEW_PENDING",
           turnkey: {
@@ -274,6 +288,7 @@ export function createTurnkeyRecoveryRouter({
       });
       if (!written.updated) {
         const current = written.current;
+        if (written.lapsed) return res.status(410).json({ ...(current ? heldView(current) : {}), error: "this recovery expired — start again" });
         return res.status(409).json({ ...(current ? heldView(current) : {}), error: `recovery is ${current?.status ?? "gone"}` });
       }
       res.json(heldView(written.updated));
