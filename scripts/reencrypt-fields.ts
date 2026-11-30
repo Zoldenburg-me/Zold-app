@@ -35,6 +35,11 @@ import { initStore, store } from "../services/api/src/store.js";
 const apply = process.argv.includes("--apply");
 
 async function main(): Promise<number> {
+  // Unset, the store would open a fresh empty PGlite and report every key unused.
+  if (!process.env.DATABASE_URL) {
+    console.error("set DATABASE_URL to the store to check: without it this would read a new, empty database");
+    return 1;
+  }
   const keyring = dataKeyring();
   if (apply && !keyring) {
     console.error("--apply needs DATA_ENCRYPTION_KEYS: there is no key to move rows to");

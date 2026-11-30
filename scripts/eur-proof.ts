@@ -121,8 +121,8 @@ console.log(`EURe on ${MONERIUM.chain}: ${token.address} (${token.decimals} dp)\
 /* ---------- 1. an account with a real, approved IBAN ---------- */
 console.log("1. Account and IBAN");
 
-// Pick by what MONERIUM knows, not by database order. `npm run dev` wipes
-// data/db.json, so the newest local user is often one that was never
+// Pick by what MONERIUM knows, not by database order. `npm run dev` starts
+// on an empty database, so the newest local user is often one that was never
 // provisioned and looks provisioned from here.
 const ibanRes = (await api.ibans()) as any;
 const ibans: any[] = Array.isArray(ibanRes) ? ibanRes : (ibanRes?.ibans ?? []);
@@ -140,11 +140,11 @@ const user = wanted
   : candidates.at(-1);
 
 if (!user) {
-  no(`no user in data/db.json has an IBAN on Monerium (${onMonerium.size} exist there).`);
+  no(`no user in this database has an IBAN on Monerium (${onMonerium.size} exist there).`);
   if (onMonerium.size) {
     todo("Monerium holds IBANs for these addresses, but this database has no matching user:");
     for (const [addr, i] of [...onMonerium].slice(-5)) console.log(`         ${addr}  ${i.iban}`);
-    todo("`npm run dev` wipes data/db.json — onboard a fresh user and re-run.");
+    todo("`npm run dev` starts empty — onboard a fresh user and re-run.");
   } else {
     todo("start the stack (npm run dev) and onboard a user to provision one.");
   }

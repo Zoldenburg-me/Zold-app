@@ -485,10 +485,10 @@ try {
     assert.equal(seen.redirectUriAtExchange, seen.redirectUriAtStart, "redirect_uri must match between start and exchange");
   });
 
-  await t("tokens are encrypted at rest — plaintext never touches db.json", async () => {
+  await t("tokens are encrypted at rest — plaintext never touches the database", async () => {
     const db = await storedText();
-    assert.ok(!db.includes(ACCESS_TOKEN), "access token found in plaintext in db.json");
-    assert.ok(!db.includes(REFRESH_TOKEN), "refresh token found in plaintext in db.json");
+    assert.ok(!db.includes(ACCESS_TOKEN), "access token found in plaintext in the database");
+    assert.ok(!db.includes(REFRESH_TOKEN), "refresh token found in plaintext in the database");
     const m = JSON.parse(db).users.find((u: any) => u.id === userId).monerium;
     assert.match(m.accessTokenEnc, /^v2\.t1\./, "the access token is v2 under the active key, bound to the user row");
     assert.match(m.refreshTokenEnc, /^v2\.t1\./, "the refresh token is v2 too");

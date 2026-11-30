@@ -395,6 +395,15 @@ const pglite = async () => pgliteDatabase((await PGlite.create()) as never);
   assert.match(pgliteProd.stderr, /never NODE_ENV=production/);
   assert.equal(run({ NODE_ENV: "test", DATABASE_URL: "pglite:memory" }).status, 0, "pglite: outside production");
   console.log("ok - NODE_ENV=production needs TRANSF_DATA_DIR and DATABASE_URL and refuses pglite:");
+  // TRANSF_PRODUCTION=1 without NODE_ENV (preflight's boot check) on mainnet.
+  const mainnet = (url: string) =>
+    spawnSync(process.execPath, ["--import", "tsx", "-e", "await import('./services/api/src/config/production.ts')"], {
+      env: { ...process.env, NODE_ENV: "", TRANSF_PRODUCTION: "1", TRANSF_CHAIN_ID: "8453", DATABASE_URL: url },
+      encoding: "utf8",
+    });
+  assert.match(mainnet("pglite:memory").stderr, /PGlite is not production storage/);
+  assert.doesNotMatch(mainnet("postgresql:///zold?host=/tmp").stderr, /PGlite is not production storage/);
+  console.log("ok - TRANSF_PRODUCTION=1 on mainnet refuses pglite:");
 }
 
 // ── The API's store on DATABASE_URL=pglite: (store.ts openPglite) ──────────

@@ -3,9 +3,10 @@
  * the backend of store/pg/backend.ts over DATABASE_URL (config/env.ts):
  * Postgres, or PGlite in dev and the suites.
  *
- * Nothing deletes: there is no method to remove an organisation, account,
- * invoice or ledger row. Feature gating is a read-time filter, which holds
- * only while no delete path exists. Don't add one.
+ * Nothing deletes an organisation, account, invoice or ledger row. Feature
+ * gating is a read-time filter, which holds only while no such delete path
+ * exists. Don't add one. The one delete is a user's GDPR erasure
+ * (store.deleteUser), which keeps every bookkeeping row.
  *
  * The row shapes are in ./store/types.ts, re-exported here.
  */

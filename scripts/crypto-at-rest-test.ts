@@ -343,6 +343,12 @@ async function keysOnDisk() {
 }
 const KEYS21 = `k2:${K2},k1:${K1}`;
 
+await check("without DATABASE_URL the job refuses instead of reading an empty new database", async () => {
+  const r = job([], KEYS21, { DATABASE_URL: "" });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /set DATABASE_URL/);
+});
+
 await check("a dry run (the default) reports v1 rows and old keys, and writes nothing", async () => {
   const before = await secretsOnDisk();
   const r = job([], KEYS21);

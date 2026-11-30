@@ -484,6 +484,9 @@ export function newOutboxRow(d: OutboxDraft, now = new Date()): OutboxRow {
   return { id: `msg_${randomUUID()}`, kind: d.kind, payload: d.payload, ...(d.key !== undefined ? { key: d.key } : {}), createdAt: at, attempts: 0, nextAttemptAt: at };
 }
 
+/** A transfer moved no money and never will: settled, or CREATED and never
+ *  signed. A signed one stays CREATED while its debit is relayed
+ *  (transfers/activity.ts), so it is open. */
 const transferClosed = (t: Transfer) =>
   ["PAID", "FAILED", "REFUNDED"].includes(t.state) || (t.state === "CREATED" && !t.auth?.authorizedAt && !t.moneriumRedeem?.signedAt);
 const RECOVERY_CLOSED = new Set(["FINALIZED", "CANCELED", "EXPIRED"]);

@@ -495,9 +495,9 @@ try {
     assert.ok(seen.tokenGrants.some((g) => g.clientId === USER_CLIENT_ID && g.secretOk && g.grant === "client_credentials"));
   });
 
-  await t("the secret is encrypted at rest — plaintext never touches db.json", async () => {
+  await t("the secret is encrypted at rest — plaintext never touches the database", async () => {
     const db = await storedText();
-    assert.ok(!db.includes(USER_SECRET), "client secret found in plaintext in db.json");
+    assert.ok(!db.includes(USER_SECRET), "client secret found in plaintext in the database");
     const stored = JSON.parse(db).users.find((u: any) => u.id === userId).monerium.apiKeys.clientSecretEnc;
     assert.match(stored, /^v2\.t1\./, "the secret is written as v2 under the active key, bound to the user row");
   });

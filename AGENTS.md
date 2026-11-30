@@ -186,8 +186,7 @@ path.
 - `npm run check` is OFFLINE and is the one to run.
 - `npm run dev` (local hardhat) runs on PGlite in memory, **empty every
   start**, and cannot deploy a passkey Safe. The suites run on PGlite too
-  (`_test-env.ts`). `npm run
-  api` keeps its db. `npm run preflight` before any mainnet deploy.
+  (`_test-env.ts`). `npm run api` keeps its db. `npm run preflight` before any mainnet deploy.
 
 ## Environment
 
