@@ -47,6 +47,7 @@ const PROFILE_ID = "profile-existing-user";
 // moved from it.
 const BUSINESS_PROFILE_ID = "profile-existing-business";
 const EXISTING_IBAN = "GB33BUKB20201555555555";
+const OTHER_LINKED = `0x${"5e".repeat(20)}`;
 const APP_IBAN = "IS140159260076545510730339";
 // A second IBAN on PROFILE_ID, as a sandbox test login can hold.
 const SPARE_IBAN = "DE89370400440532013000";
@@ -70,7 +71,8 @@ const seen = {
   // Monerium issues an IBAN some time after the request, as the sandbox does.
   ibanIssued: false,
   /** address (lowercase) -> the profile it was linked under */
-  links: new Map<string, string>(),
+  // The login already linked another wallet, from another app.
+  links: new Map<string, string>([[OTHER_LINKED, PROFILE_ID]]),
   patches: [] as { iban: string; address: string; chain: string }[],
   // Whether an accepted PATCH shows on the next GET /ibans. When false, the
   // move is accepted but a re-read still shows the old address.
@@ -80,6 +82,8 @@ const seen = {
   // The sandbox has answered 201 to POST /ibans for a profile that already
   // has its one IBAN on another address. False reproduces that.
   ibanPostRefusesSecond: true,
+  // What GET /addresses/{addr} answers for an address the login never linked.
+  unlinkedStatus: 404,
 };
 
 /** One IBAN per profile, as Monerium holds them. */
@@ -251,7 +255,7 @@ const stub = createServer((req, res) => {
     if (url.startsWith("/addresses/")) {
       const addr = decodeURIComponent(url.slice("/addresses/".length)).toLowerCase();
       const profile = seen.links.get(addr);
-      return profile ? send(200, { address: addr, profile, chains: ["sepolia"] }) : send(404, { message: "address not linked" });
+      return profile ? send(200, { address: addr, profile, chains: ["sepolia"] }) : send(seen.unlinkedStatus, { message: "address not linked" });
     }
     if (url.startsWith("/addresses")) {
       if (req.method === "POST") {
@@ -515,11 +519,19 @@ try {
     assert.equal(me.data.moneriumRefusal, undefined, "a replay must not mark the connected account refused");
   });
 
-  await t("accounts lists the user's existing Monerium IBANs", async () => {
+  await t("accounts keeps only this Safe's entries from the login's lists", async () => {
     const r = await call(`/api/users/${userId}/monerium/accounts`);
     assert.equal(r.status, 200);
-    assert.ok(r.data.ibans.some((i: any) => i.iban === EXISTING_IBAN), "expected the user's pre-existing IBAN");
-    assert.ok(r.data.profiles.some((p: any) => p.id === BUSINESS_PROFILE_ID), "the login's company profile is listed");
+    assert.ok(!r.data.ibans.some((i: any) => i.iban === EXISTING_IBAN), "an IBAN paying another wallet is not kept");
+    assert.deepEqual(r.data.profiles.find((p: any) => p.id === BUSINESS_PROFILE_ID), { id: BUSINESS_PROFILE_ID, kind: "corporate" }, "another profile keeps only its id and kind");
+    assert.equal("context" in r.data, false, "the auth context is not stored");
+    const m = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8")).users.find((u: any) => u.id === userId).monerium;
+    const row = JSON.stringify(m).toLowerCase();
+    for (const other of [EXISTING_IBAN.toLowerCase(), OTHER_LINKED, "0x00000000000000000000000000000000000000ff"]) {
+      assert.ok(!row.includes(other), `${other} stored on the user row`);
+    }
+    assert.equal("context" in m, false);
+    assert.ok(m.profiles.every((p: any) => p.id === m.profileId || Object.keys(p).join() === "id,kind"), "other profiles stored as id and kind only");
     assert.equal(r.data.profileId, PROFILE_ID, "but a personal account stays connected under its personal profile");
   });
 
@@ -562,6 +574,11 @@ try {
     assert.equal(r.data.kycStatus, "pending", "a requested IBAN is not an issued one");
     const db = await storedText();
     assert.ok(!db.includes("privateKey"), "activation must not require storing user private key material");
+    const m = JSON.parse(db).users.find((u: any) => u.id === userId).monerium;
+    const row = JSON.stringify(m).toLowerCase();
+    for (const other of [EXISTING_IBAN.toLowerCase(), OTHER_LINKED]) assert.ok(!row.includes(other), `${other} stored by activate`);
+    assert.equal("context" in m, false, "activate stores no auth context");
+    assert.ok(m.profiles.every((p: any) => p.id === m.profileId || Object.keys(p).join() === "id,kind"), "activate stores other profiles as id and kind only");
   });
 
   await t("the IBAN Monerium issues later approves the account and opens funding", async () => {
@@ -789,6 +806,29 @@ try {
     assert.deepEqual(seen.patches.at(-1), { iban: SPARE_IBAN, address: thirdAddress, chain: "sepolia" });
     assert.equal(r.data.iban, SPARE_IBAN);
     assert.equal(r.data.kycStatus, "approved");
+  });
+
+  await t("after the move the row keeps only the Safe's IBANs and the other profiles as {id, kind}", async () => {
+    const m = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8")).users.find((u: any) => u.id === thirdId).monerium;
+    assert.ok(m.ibans.length > 0, "the moved IBAN is kept");
+    assert.ok(m.ibans.every((i: any) => String(i.address).toLowerCase() === thirdAddress.toLowerCase()), `an IBAN paying elsewhere is stored: ${JSON.stringify(m.ibans)}`);
+    assert.ok(m.addresses.every((a: any) => String(a.address).toLowerCase() === thirdAddress.toLowerCase()), "only the Safe's address record");
+    for (const p of m.profiles.filter((x: any) => x.id !== PROFILE_ID)) assert.deepEqual(Object.keys(p).sort(), ["id", "kind"]);
+  });
+
+  await t("a 403 for an unlinked Safe reads as not linked, not a failed refresh", async () => {
+    seen.unlinkedStatus = 403;
+    try {
+      const before = seen.links.get(thirdAddress.toLowerCase());
+      seen.links.delete(thirdAddress.toLowerCase());
+      const r = await call(`/api/users/${thirdId}/monerium/accounts`);
+      if (before) seen.links.set(thirdAddress.toLowerCase(), before);
+      assert.equal(r.status, 200, `refresh failed on a 403: ${JSON.stringify(r.data)}`);
+      const m = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8")).users.find((u: any) => u.id === thirdId).monerium;
+      assert.deepEqual(m.addresses, []);
+    } finally {
+      seen.unlinkedStatus = 404;
+    }
   });
 
   if (failed.length) {

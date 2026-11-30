@@ -37,6 +37,7 @@ import { custodyBlockerBeforeFunding, requireCapability } from "../http/guards.j
 import { pendingMoneriumLinkSignatures, prunePendingMoneriumLinkSignatures } from "../http/pending.js";
 import { publicUser } from "../users/public-user.js";
 import { pickProfileForSignup } from "../domain/monerium-profile.js";
+import { keptSnapshot, ownerOf, safeAddressRecord, type MoneriumOwner } from "../adapters/monerium-minimise.js";
 import { passkeySafeChallenge } from "../wallet/passkey-safe-plan.js";
 import {
   isDeployed,
@@ -111,19 +112,29 @@ function pkceChallenge(verifier: string) {
  * secrets are sealed through stored-secrets.ts, bound to the user row.
  */
 
+/** The monerium sub-row with a fresh read stored through the Safe-only filter:
+ *  every write of a Monerium snapshot onto the user row goes through here.
+ *  `context` was stored once; nothing reads it, so it is dropped. */
+function storedSnapshot(m: User["monerium"], owner: MoneriumOwner, found: { accountEmail?: string; profiles?: unknown; ibans?: unknown; addresses?: unknown }): NonNullable<User["monerium"]> {
+  const { context: _context, ...kept } = (m ?? {}) as NonNullable<User["monerium"]> & { context?: unknown };
+  return { ...kept, accountEmail: found.accountEmail, ...keptSnapshot(owner, found) } as NonNullable<User["monerium"]>;
+}
+
 async function readMoneriumAccountSnapshot(user: User, accessToken?: string) {
   accessToken ??= await moneriumAccessToken(user);
-  const [context, profileRes, ibanRes, addressRes] = await Promise.all([
+  const safe = user.address;
+  const [context, profileRes, ibanRes, addressRec] = await Promise.all([
     moneriumBearerRequest<any>(MONERIUM.baseUrl, accessToken, "GET", "/auth/context"),
     moneriumBearerRequest<any>(MONERIUM.baseUrl, accessToken, "GET", "/profiles"),
     moneriumBearerRequest<any>(MONERIUM.baseUrl, accessToken, "GET", "/ibans"),
-    moneriumBearerRequest<any>(MONERIUM.baseUrl, accessToken, "GET", "/addresses"),
+    // Only the Safe's record, never the login's list of every address it linked.
+    /^0x[0-9a-fA-F]{40}$/.test(safe) ? safeAddressRecord(() => moneriumBearerRequest<any>(MONERIUM.baseUrl, accessToken, "GET", `/addresses/${safe}`)) : null,
   ]);
   const profiles = Array.isArray(profileRes) ? profileRes : (profileRes?.profiles ?? []);
   const ibans = Array.isArray(ibanRes) ? ibanRes : (ibanRes?.ibans ?? []);
-  const addresses = Array.isArray(addressRes) ? addressRes : (addressRes?.addresses ?? []);
+  const addresses = addressRec ? [addressRec] : [];
   const accountEmail = typeof context?.email === "string" ? context.email : undefined;
-  return { context, accountEmail, profiles, ibans, addresses };
+  return { accountEmail, profiles, ibans, addresses };
 }
 
 /**
@@ -243,7 +254,7 @@ async function recordMoneriumConnection(
                   ? "the IBAN this account had is not on the Monerium profile now connected; approve IBAN issuance with your passkey"
                   : "own Monerium account connected — approve IBAN issuance with your passkey",
           },
-      monerium: { ...connection, connectedAt: now, profileId, profiles: found.profiles, ibans: found.ibans, addresses: found.addresses },
+      monerium: { ...connection, connectedAt: now, profileId, ...keptSnapshot({ address: fresh.address, profileId }, found) },
     });
     return { updated, ownIban, dropIban, dropped: fresh.iban };
   });
@@ -586,7 +597,7 @@ export function createMoneriumRouter(deps: MoneriumDeps) {
         return res.status(409).json({ error: "no Monerium account is connected to this account — connect one by OAuth or with your own API keys" });
       }
       const snapshot = await readMoneriumAccountSnapshot(user);
-      let updated = await store.patchUserSub(user.id, "monerium", (m) => ({ ...m!, ...snapshot }));
+      let updated = await store.patchUserSub(user.id, "monerium", (m) => storedSnapshot(m, ownerOf(user), snapshot));
       // The list was just read: check the stored IBAN still pays in here.
       updated = await applyIbanBinding(updated, snapshot.ibans);
       res.json((await publicUser(updated)).monerium);
@@ -864,7 +875,7 @@ export function createMoneriumRouter(deps: MoneriumDeps) {
 
       // The row as stored, held: `user` was read before the Monerium calls, and
       // KYC may have moved (manual_review, rejected) since. Approve from this.
-      const updated = await store.tx(async () => { const fresh = (await store.lockUser(user.id)) ?? user; return await store.patchUserSub(user.id, "monerium", (m) => ({ ...m!, profileId, ...snapshot }), {
+      const updated = await store.tx(async () => { const fresh = (await store.lockUser(user.id)) ?? user; return await store.patchUserSub(user.id, "monerium", (m) => ({ ...storedSnapshot(m, { address: fresh.address, profileId }, snapshot), profileId }), {
         // What Monerium attributes to THIS address, or nothing. Falling back to
         // a previously stored value would preserve a mis-attribution.
         iban,
@@ -1060,7 +1071,7 @@ export function createMoneriumRouter(deps: MoneriumDeps) {
         await releaseIbanFromOtherUsers(iban, user.id);
         // The row as stored, held: `user` was read before the Monerium calls, and
         // KYC may have moved (manual_review, rejected) since. Approve from this.
-        updated = await store.tx(async () => { const fresh = (await store.lockUser(user.id)) ?? user; return await store.patchUserSub(user.id, "monerium", (m) => ({ ...m!, profileId: ibanProfile, ...after }), {
+        updated = await store.tx(async () => { const fresh = (await store.lockUser(user.id)) ?? user; return await store.patchUserSub(user.id, "monerium", (m) => ({ ...storedSnapshot(m, { address: fresh.address, profileId: ibanProfile }, after!), profileId: ibanProfile }), {
           iban,
           moneriumIbanElsewhere: undefined,
           moneriumIbanMoves: moves,
@@ -1086,7 +1097,7 @@ export function createMoneriumRouter(deps: MoneriumDeps) {
         }); });
         updated = await store.updateUser(user.id, { moneriumIbanMoves: confirmedMoves(updated, iban) });
       } else {
-        updated = await store.patchUserSub(user.id, "monerium", (m) => (after ? { ...m!, profileId: ibanProfile, ...after } : m), {
+        updated = await store.patchUserSub(user.id, "monerium", (m) => (after ? { ...storedSnapshot(m, { address: user.address, profileId: ibanProfile }, after), profileId: ibanProfile } : m), {
           iban: "",
           moneriumIbanMoves: moves,
           funding: {
@@ -1150,7 +1161,7 @@ export function createMoneriumRouter(deps: MoneriumDeps) {
       if (!(await approvesMoneriumChange(user, req.body, res))) return;
       let verified: Awaited<ReturnType<typeof verifyApiKeys>>;
       try {
-        verified = await verifyApiKeys(input.clientId, input.clientSecret);
+        verified = await verifyApiKeys(input.clientId, input.clientSecret, user.address);
       } catch (err: any) {
         if (err instanceof MoneriumApiError && err.status < 500) {
           await store.audit(auditEntry("partner.call_refused", { partner: "monerium", capability: "api_keys", status: err.status }, user.id));
