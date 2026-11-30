@@ -798,6 +798,10 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
         await store.lockUser(request.userId);
         const current = await store.findRecoveryRequest(request.id);
         if (current?.status !== "PASSKEY_PENDING") return { current };
+        // Lapsed during the ceremony: it expires, it does not move on.
+        if (Date.now() >= Date.parse(current.expiresAt)) {
+          return { current: (await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], { status: "EXPIRED" })) ?? current, lapsed: true };
+        }
         return { updated: await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], {
           status: "REVIEW_PENDING",
           // The review and the 1 € check get the full wait from here.
@@ -819,6 +823,7 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
       });
       if (!written.updated) {
         const current = written.current;
+        if (written.lapsed) return res.status(410).json({ ...(current ? starterRecoveryRequest(current) : {}), error: "this recovery expired — start again" });
         return res.status(409).json({ ...(current ? starterRecoveryRequest(current) : {}), error: `recovery is ${current?.status ?? "gone"}` });
       }
       const updated = written.updated;

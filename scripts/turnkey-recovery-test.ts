@@ -216,6 +216,52 @@ try {
     assert.equal(r.status, 409);
   });
 
+  /** Runs `fn` just before the `n`th store.lockUser of the next call: the
+   *  moment between a route's first read and its transaction's re-read. */
+  const onLockUser = (n: number, fn: () => Promise<unknown>) => {
+    const real = store.lockUser;
+    let seen = 0;
+    (store as any).lockUser = async (userId: string) => {
+      if (++seen === n) {
+        (store as any).lockUser = real;
+        await fn();
+      }
+      return real(userId);
+    };
+    return () => ((store as any).lockUser = real);
+  };
+
+  await check("a request that lapses during the passkey ceremony expires: 410, and its passkey is not held", async () => {
+    const key = await makeSoftwarePasskey("turnkey-recovery-lapse", ORIGIN);
+    const lapsing = (await call("POST", "/recovery/turnkey/requests", { email: "u_rec@example.com" })).body;
+    // The first lock is the request's own read; the second is the submit's transaction.
+    const restore = onLockUser(2, () => store.updateRecoveryRequest(lapsing.id, { expiresAt: new Date(Date.now() - 1000).toISOString() }));
+    try {
+      const r = await call("POST", `/recovery/turnkey/requests/${lapsing.id}/passkey`, key.register(lapsing.registerChallenge), { "x-recovery-secret": lapsing.recoverySecret });
+      assert.equal(r.status, 410, JSON.stringify(r.body));
+    } finally {
+      restore();
+    }
+    const row = (await store.findRecoveryRequest(lapsing.id))!;
+    assert.equal(row.status, "EXPIRED");
+    assert.equal(row.turnkey?.newPasskey, undefined);
+  });
+
+  await check("a start that finds a recovery under way only under the lock answers 409 and adds nothing", async () => {
+    const before = (await store.list("recoveryRequests")).length;
+    // The pre-check passes; the request enters its waiting period before the start's transaction.
+    const restore = onLockUser(1, () => store.updateRecoveryRequest(id, { status: "GRACE_PERIOD" }));
+    try {
+      const r = await call("POST", "/recovery/turnkey/requests", { email: "u_rec@example.com" });
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      assert.equal(r.body.code, "RECOVERY_IN_PROGRESS");
+    } finally {
+      restore();
+      await store.updateRecoveryRequest(id, { status: "PASSKEY_PENDING" });
+    }
+    assert.equal((await store.list("recoveryRequests")).length, before);
+  });
+
   const newKey = await makeSoftwarePasskey("turnkey-recovery-new", ORIGIN);
   await check("the new passkey is held on the request, not the account, and never shown", async () => {
     const r = await call("POST", `/recovery/turnkey/requests/${id}/passkey`, newKey.register(challenge), auth());
