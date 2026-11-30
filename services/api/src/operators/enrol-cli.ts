@@ -31,7 +31,7 @@ if (process.argv.slice(2).some((a) => /^--(name|email)\b/.test(a))) {
 // Without the deployment's ADMIN_ORIGIN the link would name the wrong host,
 // and the enrolment file likely lands beside a store the API does not read.
 if (OPERATOR.hardened && !OPERATOR.adminOriginExplicit) {
-  console.error("operator:enrol needs the deployment's environment: set ADMIN_ORIGIN (and TRANSF_DB_PATH) as the API has them");
+  console.error("operator:enrol needs the deployment's environment: set ADMIN_ORIGIN (and DATABASE_URL, TRANSF_DATA_DIR) as the API has them");
   process.exit(2);
 }
 

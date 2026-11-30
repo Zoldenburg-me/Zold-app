@@ -14,6 +14,7 @@ import { auditEntry } from "../services/api/src/audit.js";
 const iso = (msFromNow: number) => new Date(Date.now() + msFromNow).toISOString();
 const DAY = 24 * 60 * 60 * 1000;
 const hash = (b: string) => `0x${b.repeat(32)}`;
+const json = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 export async function storeSuite(s: StoreBackend): Promise<void> {
   const now = iso(0);

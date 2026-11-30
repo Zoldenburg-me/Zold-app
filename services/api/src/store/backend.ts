@@ -11,6 +11,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { describeCause } from "../http/log-cause.js";
 import type { AuditEntry } from "../audit.js";
+import type { DeleteUserRefusal } from "./rules.js";
 import type { StoredDocument } from "../documents.js";
 import type { PaymentRequest, PaymentRequestState } from "../payment-requests.js";
 import type { Segment } from "../domain/segments.js";
@@ -75,6 +76,16 @@ export interface StoreMethods {
   lockUser(id: string): Promise<User | undefined>;
   lockKey(_key: string): Promise<void>;
   updateUser(id: string, patch: Partial<User>): Promise<User>;
+  /**
+   * Erase a user for a GDPR request (routes/admin-users.ts): the users row,
+   * its sessions, payment handle, personal payment requests and recovery
+   * requests go, the personal org's contacts and imported wallets go, and its
+   * org member rows lose name and email. Bookkeeping stays: transfers, ledger,
+   * crypto deposits, documents and audit keep the bare userId. Refused as
+   * deleteUserRefusal says; the authorize and crypto-send claims lock the
+   * user row first, so none lands between the check and the delete.
+   */
+  deleteUser(userId: string, at?: string): Promise<{ ok: true } | DeleteUserRefusal>;
   recordPasskeyUse(id: string, credentialId: string, signCount: number): Promise<User | undefined>;
   storeMoneriumTokens(id: string, expectedRefreshEnc: string, next: MoneriumTokens): Promise<User | undefined>;
   countEmailCodeAttempt(id: string, max: number, now?: number): Promise<User | undefined>;
@@ -99,6 +110,8 @@ export interface StoreMethods {
   claimSafeOpRelay(id: string): Promise<PendingSafeOp | null>;
   finishSafeOp(id: string, patch: Pick<PendingSafeOp, "state"> & Partial<Pick<PendingSafeOp, "reason" | "userOpHash" | "txHash">>): Promise<PendingSafeOp>;
   findUserByAddress(address: string): Promise<User | undefined>;
+  /** The user whose payment page shows this deposit address. */
+  findUserByDepositAddress(address: string): Promise<User | undefined>;
   findUserByCredential(credentialId: string): Promise<User | undefined>;
   usersByEmail(email: string): Promise<User[]>;
   findUserByEmail(email: string): Promise<User>;
@@ -109,7 +122,6 @@ export interface StoreMethods {
   isWebhookProcessed(webhookId: string): Promise<boolean>;
   markWebhookProcessed(webhookId: string): Promise<boolean>;
   addQuote(q: Quote): Promise<void>;
-  updateQuote(id: string, patch: Partial<Quote>): Promise<Quote>;
   consumeQuote(id: string, now?: number): Promise<boolean>;
   expireQuote(id: string): Promise<boolean>;
   addTransfer(t: Transfer): Promise<void>;
@@ -158,7 +170,6 @@ export interface StoreMethods {
   activeMerchantLinkForShop(shop: string): Promise<MerchantLink | undefined>;
   merchantLinksForOrg(orgId: string): Promise<readonly MerchantLink[]>;
   addReceiptShare(s: ReceiptShare): Promise<void>;
-  updateReceiptShare(id: string, patch: Partial<ReceiptShare>): Promise<ReceiptShare>;
   revokeReceiptShare(id: string): Promise<ReceiptShare>;
   addSession(s: Session): Promise<boolean>;
   revokeOtherSessions(userId: string, keepId?: string): Promise<number>;
@@ -171,6 +182,8 @@ export interface StoreMethods {
   findOperatorCredential(credentialId: string): Promise<{ operator: Operator; credential: OperatorCredential; } | undefined>;
   addOperator(o: Operator): Promise<Operator>;
   addOperatorCredential(operatorId: string, credential: OperatorCredential): Promise<Operator>;
+  /** Takes one passkey off an operator; the caller decides whether it may. */
+  removeOperatorCredential(operatorId: string, credentialId: string): Promise<Operator>;
   recordOperatorCredentialUse(operatorId: string, credentialId: string, signCount: number): Promise<void>;
   disableOperator(id: string): Promise<Operator>;
   addOperatorSession(s: OperatorSession): Promise<void>;
@@ -180,12 +193,12 @@ export interface StoreMethods {
   findUserByHandle(handle: string): Promise<User | undefined>;
   findUser(id: string): Promise<User | undefined>;
   findOrgByHandle(handle: string): Promise<Organisation | undefined>;
-  findUserByIban(iban: string): Promise<User | undefined>;
   findQuote(id: string): Promise<Quote | undefined>;
   findTransfer(id: string): Promise<Transfer | undefined>;
   findCryptoSend(id: string): Promise<CryptoSend | undefined>;
   addCryptoSendUnderHold(s: CryptoSend, holdId: string): Promise<void>;
-  claimCryptoSend(id: string): Promise<boolean>;
+  /** Claim the one submission of a send: two requests carrying the same signature cannot both pass it. */
+  claimCryptoSend(id: string, userOpHash?: string): Promise<boolean>;
   updateCryptoSendFrom(id: string, from: readonly ("CREATED" | "SUBMITTED" | "SENT" | "FAILED")[], patch: Partial<Pick<CryptoSend, "state" | "userOpHash" | "txHash" | "error">>): Promise<CryptoSend | null>;
   updateCryptoSend(id: string, patch: Partial<Pick<CryptoSend, "state" | "userOpHash" | "txHash" | "error">>): Promise<CryptoSend>;
   findCryptoDeposit(chainId: number, txHash: string, logIndex: number): Promise<CryptoDeposit | undefined>;
@@ -242,7 +255,6 @@ export interface StoreMethods {
   removeImportedWallet(id: string): Promise<boolean>;
   chartOf(orgId: string): Promise<ChartAccount[]>;
   addChartAccount(c: ChartAccount): Promise<ChartAccount>;
-  updateChartAccount(id: string, patch: Partial<ChartAccount>): Promise<ChartAccount>;
   rulesOf(orgId: string): Promise<AccountRule[]>;
   addAccountRule(r: AccountRule): Promise<AccountRule>;
   removeAccountRule(id: string): Promise<boolean>;

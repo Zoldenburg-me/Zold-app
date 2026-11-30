@@ -263,7 +263,7 @@ await check("change email takes effect unconfirmed and is audited without either
 
 await check("delete refuses a user with work in flight or who is an org's last owner", async () => {
   await store.addUser(plainUser("u_busy", "busy@example.com"));
-  await store.addTransfer({ id: "t_busy", userId: "u_busy", quoteId: "q", rail: "sepa", state: "DEBITED", sendEur: 5, txs: [], createdAt: now, updatedAt: now } as any);
+  await store.addTransfer({ id: "t_busy", userId: "u_busy", quoteId: "q_t_busy", rail: "sepa", state: "DEBITED", sendEur: 5, txs: [], createdAt: now, updatedAt: now } as any);
   const busy = await kit.call("DELETE", "/api/admin/users/u_busy");
   assert.equal(busy.status, 409);
   assert.deepEqual([busy.body.code, busy.body.transferIds], ["IN_FLIGHT", ["t_busy"]]);
@@ -280,7 +280,7 @@ await check("delete refuses a user with work in flight or who is an org's last o
 await check("delete erases the user, its sessions and member rows, and keeps the money rows", async () => {
   await store.addUser({ ...plainUser("u_gone", "gone@example.com"), paymentPage: { handle: "gone" } });
   await store.addSession({ id: "s_gone", userId: "u_gone", tokenHash: "h-gone", createdAt: now, expiresAt: new Date(Date.now() + 3_600_000).toISOString() } as any);
-  await store.addTransfer({ id: "t_gone", userId: "u_gone", quoteId: "q", rail: "sepa", state: "PAID", sendEur: 5, txs: [], createdAt: now, updatedAt: now } as any);
+  await store.addTransfer({ id: "t_gone", userId: "u_gone", quoteId: "q_t_gone", rail: "sepa", state: "PAID", sendEur: 5, txs: [], createdAt: now, updatedAt: now } as any);
   await store.addOrganisation({ id: "org_gone", type: "personal", name: "Gone", createdAt: now, updatedAt: now } as any);
   await store.addMember({ id: "m_gone", orgId: "org_gone", userId: "u_gone", email: "gone@example.com", name: "Gone", role: "owner", status: "active", invitedAt: now } as any);
   const r = await kit.call("DELETE", "/api/admin/users/u_gone");
