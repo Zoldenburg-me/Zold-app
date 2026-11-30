@@ -192,7 +192,7 @@ export async function liveMonerium(u: User, operator: string) {
   const [context, profiles, profile, ibans, addresses, orders] = await Promise.all([
     part(async () => ({ email: (await client.authContext())?.email })),
     part(async () => keptProfiles(owner, await client.profiles())),
-    profileId ? part(() => client.profile(profileId)) : Promise.resolve<Part>({ ok: false, error: "no connected profile id" }),
+    profileId ? part(async () => keptProfiles(owner, [await client.profile(profileId)])[0]) : Promise.resolve<Part>({ ok: false, error: "no connected profile id" }),
     part(async () => keptIbans(owner, await client.ibans())),
     part(async () => (/^0x[0-9a-fA-F]{40}$/.test(owner.address) ? keptAddresses(owner, await safeAddressRecord(() => client.address(owner.address))) : [])),
     part(async () => keptOrders(owner, await client.orders(profileId))),

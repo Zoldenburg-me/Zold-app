@@ -83,6 +83,8 @@ const seen = {
   // The sandbox has answered 201 to POST /ibans for a profile that already
   // has its one IBAN on another address. False reproduces that.
   ibanPostRefusesSecond: true,
+  // What GET /addresses/{addr} answers for an address the login never linked.
+  unlinkedStatus: 404,
 };
 
 /** One IBAN per profile, as Monerium holds them. */
@@ -254,7 +256,7 @@ const stub = createServer((req, res) => {
     if (url.startsWith("/addresses/")) {
       const addr = decodeURIComponent(url.slice("/addresses/".length)).toLowerCase();
       const profile = seen.links.get(addr);
-      return profile ? send(200, { address: addr, profile, chains: ["sepolia"] }) : send(404, { message: "address not linked" });
+      return profile ? send(200, { address: addr, profile, chains: ["sepolia"] }) : send(seen.unlinkedStatus, { message: "address not linked" });
     }
     if (url.startsWith("/addresses")) {
       if (req.method === "POST") {
@@ -803,6 +805,29 @@ try {
     assert.deepEqual(seen.patches.at(-1), { iban: SPARE_IBAN, address: thirdAddress, chain: "sepolia" });
     assert.equal(r.data.iban, SPARE_IBAN);
     assert.equal(r.data.kycStatus, "approved");
+  });
+
+  await t("after the move the row keeps only the Safe's IBANs and the other profiles as {id, kind}", async () => {
+    const m = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8")).users.find((u: any) => u.id === thirdId).monerium;
+    assert.ok(m.ibans.length > 0, "the moved IBAN is kept");
+    assert.ok(m.ibans.every((i: any) => String(i.address).toLowerCase() === thirdAddress.toLowerCase()), `an IBAN paying elsewhere is stored: ${JSON.stringify(m.ibans)}`);
+    assert.ok(m.addresses.every((a: any) => String(a.address).toLowerCase() === thirdAddress.toLowerCase()), "only the Safe's address record");
+    for (const p of m.profiles.filter((x: any) => x.id !== PROFILE_ID)) assert.deepEqual(Object.keys(p).sort(), ["id", "kind"]);
+  });
+
+  await t("a 403 for an unlinked Safe reads as not linked, not a failed refresh", async () => {
+    seen.unlinkedStatus = 403;
+    try {
+      const before = seen.links.get(thirdAddress.toLowerCase());
+      seen.links.delete(thirdAddress.toLowerCase());
+      const r = await call(`/api/users/${thirdId}/monerium/accounts`);
+      if (before) seen.links.set(thirdAddress.toLowerCase(), before);
+      assert.equal(r.status, 200, `refresh failed on a 403: ${JSON.stringify(r.data)}`);
+      const m = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8")).users.find((u: any) => u.id === thirdId).monerium;
+      assert.deepEqual(m.addresses, []);
+    } finally {
+      seen.unlinkedStatus = 404;
+    }
   });
 
   if (failed.length) {

@@ -140,7 +140,7 @@ export async function verifyApiKeys(clientId: string, clientSecret: string, safe
     client.profiles(),
     client.ibans(),
     // Only the Safe's record: the login's other addresses are none of ours.
-    safe ? safeAddressRecord(() => client.address(safe)) : null,
+    /^0x[0-9a-fA-F]{40}$/.test(safe) ? safeAddressRecord(() => client.address(safe)) : null,
   ]);
   return {
     context,

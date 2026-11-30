@@ -71,12 +71,13 @@ export const ownerOf = (u: { address: string; monerium?: { profileId?: string };
 });
 
 /** GET /addresses/{safe} instead of the whole list, so the other addresses
- *  never reach us. 404 is "not linked": nothing to keep. */
+ *  never reach us. 404, 403 or 400 is "not linked" (the normal state at a
+ *  first connect): nothing to keep. A 401, 429 or 5xx still throws. */
 export async function safeAddressRecord(read: () => Promise<unknown>): Promise<unknown> {
   try {
     return await read();
   } catch (err) {
-    if (err instanceof MoneriumApiError && err.status === 404) return null;
+    if (err instanceof MoneriumApiError && [400, 403, 404].includes(err.status)) return null;
     throw err;
   }
 }
