@@ -1,6 +1,6 @@
 /**
  * The identity and recovery races of docs/postgres-store-design.md §2 (S4b),
- * on the API's own store: db.json under `npm run check`, Postgres 17 under
+ * on the API's own store: PGlite under `npm run check`, Postgres 17 under
  * `npm run check:pg` (a throwaway Postgres database).
  *
  * - Session epoch: a login whose passkey check ran before a recovery or a

@@ -1,19 +1,15 @@
 /**
  * The one-off Monerium minimisation (services/api/src/users/minimise-monerium.ts)
- * on the JSON store and on Postgres over PGlite: a row stored with the whole
+ * on Postgres over PGlite: a row stored with the whole
  * login's lists keeps only this Safe's entries, every other field and row
  * stays, and a second run changes nothing.  npm run monerium:minimise:test
  */
 // Must be first: pins chain, keys and a throwaway database.
 import "./_local-chain.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-minimise-")), "db.json");
-const { initStore, store } = await import("../services/api/src/store.js");
+const { store } = await import("../services/api/src/store.js");
 const { createPgStore } = await import("../services/api/src/store/pg/backend.js");
 const { migrate } = await import("../services/api/src/store/pg/migrate.js");
 const { pgliteDatabase } = await import("../services/api/src/store/pg/sql.js");
@@ -70,8 +66,6 @@ async function run(name: string, s: Backend) {
   console.log(`ok - ${name}: only the Safe's entries are left, nothing else changed`);
 }
 
-await initStore();
-await run("JSON store", store);
 const db = pgliteDatabase((await PGlite.create()) as never);
 await migrate(db);
 await run("Postgres (PGlite)", createPgStore(db));

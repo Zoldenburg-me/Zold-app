@@ -525,7 +525,7 @@ try {
     assert.ok(!r.data.ibans.some((i: any) => i.iban === EXISTING_IBAN), "an IBAN paying another wallet is not kept");
     assert.deepEqual(r.data.profiles.find((p: any) => p.id === BUSINESS_PROFILE_ID), { id: BUSINESS_PROFILE_ID, kind: "corporate" }, "another profile keeps only its id and kind");
     assert.equal("context" in r.data, false, "the auth context is not stored");
-    const m = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8")).users.find((u: any) => u.id === userId).monerium;
+    const m = JSON.parse(await storedText()).users.find((u: any) => u.id === userId).monerium;
     const row = JSON.stringify(m).toLowerCase();
     for (const other of [EXISTING_IBAN.toLowerCase(), OTHER_LINKED, "0x00000000000000000000000000000000000000ff"]) {
       assert.ok(!row.includes(other), `${other} stored on the user row`);
@@ -809,7 +809,7 @@ try {
   });
 
   await t("after the move the row keeps only the Safe's IBANs and the other profiles as {id, kind}", async () => {
-    const m = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8")).users.find((u: any) => u.id === thirdId).monerium;
+    const m = JSON.parse(await storedText()).users.find((u: any) => u.id === thirdId).monerium;
     assert.ok(m.ibans.length > 0, "the moved IBAN is kept");
     assert.ok(m.ibans.every((i: any) => String(i.address).toLowerCase() === thirdAddress.toLowerCase()), `an IBAN paying elsewhere is stored: ${JSON.stringify(m.ibans)}`);
     assert.ok(m.addresses.every((a: any) => String(a.address).toLowerCase() === thirdAddress.toLowerCase()), "only the Safe's address record");
@@ -824,7 +824,7 @@ try {
       const r = await call(`/api/users/${thirdId}/monerium/accounts`);
       if (before) seen.links.set(thirdAddress.toLowerCase(), before);
       assert.equal(r.status, 200, `refresh failed on a 403: ${JSON.stringify(r.data)}`);
-      const m = JSON.parse(readFileSync(process.env.TRANSF_DB_PATH!, "utf8")).users.find((u: any) => u.id === thirdId).monerium;
+      const m = JSON.parse(await storedText()).users.find((u: any) => u.id === thirdId).monerium;
       assert.deepEqual(m.addresses, []);
     } finally {
       seen.unlinkedStatus = 404;

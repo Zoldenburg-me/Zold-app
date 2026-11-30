@@ -4,7 +4,7 @@
  * route's on-chain execute and the finalisation each hold a RELAYING reserve
  * (docs/postgres-store-design.md §2 rule 5) that a second caller, the
  * operator's reject and the expiry refuse, and that the sweep gives back
- * once it outlives the relay timeout. On db.json here, on Postgres 17 under
+ * once it outlives the relay timeout. On PGlite here, on Postgres 17 under
  * check:pg.
  *
  * The full Candide flow (candide-recovery-test.ts) runs the API against a
