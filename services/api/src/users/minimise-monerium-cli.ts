@@ -1,14 +1,11 @@
 /**
  * Run the one-off Monerium minimisation (minimise-monerium.ts) on the store
- * the deployment uses, with its environment (TRANSF_DB_PATH, or
- * STORE_BACKEND=postgres and DATABASE_URL):
+ * the deployment uses, with its environment (DATABASE_URL, TRANSF_DATA_DIR):
  *
  *   npm run monerium:minimise
  *
- * Prints counts only, never a row. Take a backup first (scripts/backup-db.sh
- * or the host's dump): what it removes is not kept anywhere. On the JSON
- * store, stop the API first: a running API holds its own copy of db.json and
- * one would overwrite the other.
+ * Prints counts only, never a row. Take a backup first (the host's dump):
+ * what it removes is not kept anywhere.
  */
 import { initStore, store } from "../store.js";
 import { minimiseStoredMonerium } from "./minimise-monerium.js";

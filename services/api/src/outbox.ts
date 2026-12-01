@@ -4,8 +4,7 @@
  * A notification is an outbox row written in the same transaction as the
  * change it reports (store.enqueueOutbox, or a state listener's return value),
  * so a crash keeps both or neither. This worker, in the API process, claims
- * due rows (`FOR UPDATE SKIP LOCKED` on Postgres; the store's mutex on
- * db.json), delivers each through the handler of its kind, outside any
+ * due rows (`FOR UPDATE SKIP LOCKED`), delivers each through the handler of its kind, outside any
  * transaction, and settles it: delivered, due again after a backoff, or dead
  * after the kind's last attempt. A dead row stays in the table with its last
  * error, and is logged.

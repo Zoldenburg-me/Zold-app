@@ -55,22 +55,36 @@ export const REAL_MONEY_CHAINS = new Set([1, 100, 137, 8453, 42161, 59144]);
 export const IS_REAL_MONEY_CHAIN = REAL_MONEY_CHAINS.has(CHAIN_ID);
 export const IS_LOCAL_CHAIN = CHAIN_ID === 31337;
 
+const HOSTED = process.env.NODE_ENV === "production";
+
 /**
- * Which store serves the API: `json` (db.json, the default until the
- * cut-over) or `postgres` (`DATABASE_URL`, and `DATABASE_CA` for a TLS host;
- * docs/postgres-store-design.md §4). On a real-money chain the pool takes
- * only a unix socket, loopback, or another host with sslmode=verify-full and
- * DATABASE_CA (store/pg/sql.ts pgPoolConfig). Anything else refuses, so a typo
- * never runs on db.json while the operator believes it is on Postgres.
+ * The API's own files (operators/enrolment.ts's token file):
+ * TRANSF_DATA_DIR, or data/ in the checkout. A hosted deployment names it,
+ * so nothing it writes lands in the checkout.
  */
-export const STORE_BACKEND = process.env.STORE_BACKEND || "json";
-if (STORE_BACKEND !== "json" && STORE_BACKEND !== "postgres") {
-  throw new Error("STORE_BACKEND must be json or postgres");
-}
-export const DATABASE_URL = process.env.DATABASE_URL ?? "";
+if (HOSTED && !process.env.TRANSF_DATA_DIR) throw new Error("NODE_ENV=production needs TRANSF_DATA_DIR");
+export const DATA_DIR = path.resolve(process.env.TRANSF_DATA_DIR || path.join(ROOT, "data"));
+
+/**
+ * The store's database (docs/postgres-store-design.md §4): `DATABASE_URL`,
+ * and `DATABASE_CA` for a TLS host. On a real-money chain the pool takes
+ * only a unix socket, loopback, or another host with sslmode=verify-full and
+ * DATABASE_CA (store/pg/sql.ts pgPoolConfig). Unset, a local `npm run api`
+ * keeps its database in PGlite under DATA_DIR; a hosted one refuses.
+ */
+if (HOSTED && !process.env.DATABASE_URL) throw new Error("NODE_ENV=production needs DATABASE_URL");
+export const DATABASE_URL = process.env.DATABASE_URL || `pglite:${path.join(DATA_DIR, "pglite")}`;
 export const DATABASE_CA = process.env.DATABASE_CA || undefined;
-if (STORE_BACKEND === "postgres") {
-  if (!DATABASE_URL) throw new Error("STORE_BACKEND=postgres needs DATABASE_URL");
+/**
+ * `DATABASE_URL=pglite:memory` or `pglite:<dir>`: Postgres 17 compiled to
+ * WASM, in this process, migrated on open (store.ts). For `npm run dev`,
+ * a local `npm run api` and the offline suites only: refused under
+ * NODE_ENV=production, which every hosted deployment runs, where the
+ * database is a cluster with backups.
+ */
+export const DATABASE_IS_PGLITE = DATABASE_URL.startsWith("pglite:");
+if (DATABASE_IS_PGLITE && HOSTED) {
+  throw new Error("DATABASE_URL=pglite: is for local development and tests, never NODE_ENV=production");
 }
 export const USING_LOCAL_API_HOST = API_HOST === "127.0.0.1" || API_HOST === "localhost" || API_HOST === "::1";
 

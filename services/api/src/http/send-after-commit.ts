@@ -1,9 +1,7 @@
 /**
  * A response sent from inside a `store.tx` callback goes out once the
- * transaction has committed: on JSON the file is written at the end of the
- * transaction, and a failed write exits before anything was answered
- * (store/db.ts persist); on Postgres after COMMIT, and a failed COMMIT
- * answers nothing but the error handler's 500.
+ * transaction has committed, and a failed COMMIT answers nothing but the
+ * error handler's 500.
  *
  * A transaction that fails drops the held response, and the error handler
  * answers instead. What the handler set on the response inside that
@@ -15,9 +13,8 @@
  * - One response per transaction: a second `send`/`end` inside one throws
  *   at once (and so fails the transaction), instead of surfacing after it.
  * - Nothing is awaited after the `res.` call in a `store.tx` body
- *   (scripts/store-gates-test.ts). The JSON backend has no rollback: a body
- *   that answered and then failed would turn writes already on disk into a
- *   500, and a client that retries on a 500 would repeat them.
+ *   (scripts/store-gates-test.ts): a body that answered and then failed
+ *   would drop that answer for a 500.
  * - Only `send` and `end` (and what calls them: `json`, `sendStatus`,
  *   `redirect`) are held. `write`, `sendFile` and piped streams are not, and
  *   none of them runs inside a transaction; one that did would answer before

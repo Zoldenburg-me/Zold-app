@@ -7,6 +7,7 @@
  * make the mapping depend on insertion order.
  */
 
+import { randomUUID } from "node:crypto";
 import type { AccountRule, ChartAccount, ChartAccountType, LedgerEntry } from "./types.js";
 
 export class CoaError extends Error {}
@@ -179,4 +180,28 @@ export function applyRules(
     return { ...e, accountCode: hit.accountCode, accountCodeAuto: true };
   });
   return { changed, entries: out };
+}
+
+/** The default chart and rules of a new org, so smart categorisation works on day one. */
+export function defaultChartRows(orgId: string, at: string): { chart: ChartAccount[]; rules: AccountRule[] } {
+  return {
+    chart: DEFAULT_CHART.map((a) => ({
+      id: `coa_${randomUUID()}`,
+      orgId,
+      code: a.code,
+      name: a.name,
+      type: a.type,
+      archived: false,
+      createdAt: at,
+    })),
+    rules: DEFAULT_RULES.map((r) => ({
+      id: `rule_${randomUUID()}`,
+      orgId,
+      scope: "default" as const,
+      match: { txType: r.txType },
+      direction: r.direction,
+      accountCode: r.accountCode,
+      createdAt: at,
+    })),
+  };
 }

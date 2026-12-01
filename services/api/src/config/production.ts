@@ -5,7 +5,7 @@
  * and before the signing keys are read. Every problem is collected, in the
  * order below, and reported in one error.
  */
-import { CHAIN_ID, envNumber, IS_PRODUCTION, IS_REAL_MONEY_CHAIN, LOOKS_LOCAL, PUBLIC_URL, REAL_MONEY_CHAINS, STORE_BACKEND } from "./env.js";
+import { CHAIN_ID, DATABASE_IS_PGLITE, envNumber, IS_PRODUCTION, IS_REAL_MONEY_CHAIN, LOOKS_LOCAL, PUBLIC_URL, REAL_MONEY_CHAINS } from "./env.js";
 import { MONERIUM, moneriumOAuthEnabled, moneriumSandboxEnabled } from "./monerium.js";
 import { dataKeyProblems } from "./data-keys.js";
 import { urlForLog } from "../http/log-safe.js";
@@ -82,9 +82,7 @@ function checkMainnet(fail: Fail) {
     fail(`MONERIUM_CHAIN=${MONERIUM.chain} is not a Monerium production chain name`);
   }
   if (envNumber("LIFI_CHAIN_ID", CHAIN_ID, { min: 1, integer: true }) !== CHAIN_ID) fail("LIFI_CHAIN_ID must equal TRANSF_CHAIN_ID");
-  if (STORE_BACKEND === "json" && process.env.ALLOW_PLAINTEXT_STORE !== "1") {
-    fail("ALLOW_PLAINTEXT_STORE=1 is required to acknowledge the JSON file store is not production storage");
-  }
+  if (DATABASE_IS_PGLITE) fail("DATABASE_URL must name the Postgres server: PGlite is not production storage");
 }
 
 /** Webhook secret, OAuth redirect and the key that encrypts users' tokens. */
