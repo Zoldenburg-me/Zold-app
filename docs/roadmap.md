@@ -54,8 +54,7 @@ Build:
 - [ ] Database encrypted at rest; data export and account closure routes.
 - [ ] The store on Postgres on the owner's Oracle host
       (`docs/postgres-store-design.md` §8). app.zoldhq.com runs there; left:
-      the first restore drill, testnet's cluster and cut-over, then Postgres
-      as the default (S7b, S8; `docs/oracle-host.md`).
+      the first restore drill (S7b; `docs/oracle-host.md`).
 - [ ] `RECOVERY_IBAN_HMAC_KEY` set; one 1 € enrolment arms an account; one
       Zoldenburg recovery runs on chain against a test Safe.
 - [ ] Wallet tier: gas policy for accounts without fiat.

@@ -25,8 +25,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
-// A database this run created, whatever TRANSF_DB_PATH the shell exports.
-process.env.TRANSF_DB_PATH = join(mkdtempSync(join(tmpdir(), "zold-sepa-memo-")), "db.json");
 process.env.SEPA_FEE_EUR = "0";
 // A live deployment: without it the executor refuses before the fee debit.
 process.env.MONERIUM_CLIENT_ID = "sepa-memo-client";

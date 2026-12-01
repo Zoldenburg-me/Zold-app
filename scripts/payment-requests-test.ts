@@ -330,7 +330,6 @@ try {
   await waitRpc();
   const dep = spawnSync(process.execPath, [bin("tsx"), "scripts/deploy.ts"], { cwd: ROOT, stdio: "inherit", env: process.env });
   assert.equal(dep.status, 0, "deploy failed");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 
   const { initStore, store } = await import("../services/api/src/store.js");
   const { abis, addrs, deployerWallet, writeAndWait } = await import("../services/api/src/chain.js");

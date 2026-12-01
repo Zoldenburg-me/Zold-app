@@ -295,7 +295,6 @@ try {
     await new Promise((r) => setTimeout(r, 300));
   }
   assert.equal(spawnSync(process.execPath, [bin("tsx"), "scripts/deploy.ts"], { cwd: ROOT, stdio: "inherit", env: { ...process.env, TRANSF_RPC_URL: RPC_URL } }).status, 0, "deploy failed");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
   bg(process.execPath, [bin("tsx"), "services/api/src/server.ts"], {
     TRANSF_API_PORT: String(API_PORT), TRANSF_RPC_URL: RPC_URL, PORT: String(API_PORT),
     RP_ID: "localhost", WEBAUTHN_ORIGINS: `${API},http://localhost:${API_PORT}`,

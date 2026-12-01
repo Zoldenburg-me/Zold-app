@@ -4,7 +4,7 @@
  * (a SEPA credit, a converted USDC payment against an external invoice, a
  * PAID SEPA payout) -> API on :3000.
  *
- * Harness only (chain 31337, its own db file, a fixed session token). The
+ * Harness only (chain 31337, its own PGlite database, a fixed session token). The
  * fixtures are fixtures: every conversion figure carries the rule-2 label
  * exactly as it would on a deployment where no swap has run.
  *
@@ -12,14 +12,17 @@
  * printed below in localStorage["zold-session"].
  */
 import "./_local-chain.js";
-process.env.TRANSF_DB_PATH = "data/db.preview-bookkeeping.json";
 process.env.TRANSF_RATES_FIXED ??= JSON.stringify({ USD: 1.1403, INR: 109.87, KES: 147.53 });
 process.env.MONERIUM_TOKEN_ENCRYPTION_KEY ??= "preview-bookkeeping-encryption-key-32";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+// Seeded here, then served by the API child: one PGlite directory, one process at a time.
+process.env.DATABASE_URL = `pglite:${mkdtempSync(path.join(tmpdir(), "zold-preview-books-"))}`;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const bin = (name: string) => path.join(ROOT, "node_modules/.bin", name);
@@ -46,8 +49,6 @@ process.on("exit", () => chain.kill());
 await waitForChain();
 console.log("deploying contracts…");
 if (spawnSync(process.execPath, [bin("tsx"), "scripts/deploy.ts"], { cwd: ROOT, stdio: "inherit" }).status !== 0) process.exit(1);
-
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 console.log("seeding the books…");
 {
   const { initStore, store } = await import("../services/api/src/store.js");
@@ -69,6 +70,7 @@ console.log("seeding the books…");
   await store.addTransfer({ id: "t_preview", userId: "u_preview", quoteId: "q_preview", rail: "sepa", state: "PAID", sendEur: 80, receiveEur: 80, recipientName: "Vermieter GmbH", recipientIban: "DE02120300000000202051", reference: "Miete " + month, fundingSource: "safe", txs: [{ step: "monerium.redeem", hash: H(8) }], sepa: { mode: "sandbox", orderId: "ord-preview-redeem", state: "processed" }, createdAt: day(15, 8), updatedAt: day(15, 12) } as any);
   const { writeStatementLines } = await import("../services/api/src/bookkeeping/writer.js");
   console.log("statement lines:", await writeStatementLines());
+  await store.close();
 }
 
 console.log(`starting API on :${API_PORT}…`);

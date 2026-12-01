@@ -26,7 +26,6 @@ import type { AddressInfo } from "node:net";
 process.env.MONERIUM_OAUTH_CLIENT_ID = "identity-test-client";
 process.env.MONERIUM_TOKEN_ENCRYPTION_KEY = "identity-test-token-encryption-key-32b";
 process.env.MONERIUM_BASE_URL = "http://127.0.0.1:9";
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 
 const express = (await import("express")).default;
 const { initStore, store } = await import("../services/api/src/store.js");

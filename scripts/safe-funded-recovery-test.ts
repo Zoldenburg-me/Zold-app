@@ -22,7 +22,6 @@ import assert from "node:assert/strict";
 import { hardhatNode } from "./_free-port.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -86,12 +85,11 @@ try {
     env: process.env,
   });
   assert.equal(dep.status, 0, "deploy failed");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 
   // Imported after the deploy so config/chain read the right addresses.
   const { initStore, store } = await import("../services/api/src/store.js");
-  // The live rows, for arranging state no store method writes (store/db.ts).
-  const dbm = await import("../services/api/src/store/db.js");
+  // Arranges a stale row, which no store method writes.
+  const { atTime } = await import("./_at-time.js");
   const { abis, addrs, eur, orchestratorAddress, orchestratorWallet, publicClient, writeAndWait, deployerWallet } =
     await import("../services/api/src/chain.js");
   const { compensateTransfer, sweepStrandedTransfers, dailyCapUsage, DEBIT_STEP, strandedAction } = await import(
@@ -386,11 +384,9 @@ try {
     const stale = new Date(Date.now() - 60 * 60_000).toISOString();
     const user = await seedUser("Stranded Outbound", 0);
     const sepa = await seedSafeFundedTransfer(user, 15, ["monerium.redeem.pending"]);
-    await store.updateTransfer(sepa.id, { state: "DEBITED", error: undefined });
-    dbm.db.transfers.find((x) => x.id === sepa.id)!.updatedAt = stale;
+    await atTime(stale, () => store.updateTransfer(sepa.id, { state: "DEBITED", error: undefined }));
     const cash = await seedSafeFundedTransfer(user, 15, ["bridge.xyz.deposit.pending"]);
-    await store.updateTransfer(cash.id, { state: "SWAPPED", error: undefined });
-    dbm.db.transfers.find((x) => x.id === cash.id)!.updatedAt = stale;
+    await atTime(stale, () => store.updateTransfer(cash.id, { state: "SWAPPED", error: undefined }));
     const before = await eureBalance(user.address);
     await sweepStrandedTransfers();
     const after = await eureBalance(user.address);

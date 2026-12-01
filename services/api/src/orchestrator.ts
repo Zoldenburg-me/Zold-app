@@ -689,7 +689,7 @@ async function compensateTransferOnce(id: string): Promise<Transfer> {
   const txs = t.txs;
 
   // Did a swap actually run? Every venue's step reads liquidity.<venue>.eure-usdc
-  // ("swapper.swapExactIn" is the name older transfers in db.json carry). Match
+  // ("swapper.swapExactIn" is the name older transfers carry). Match
   // every venue: a dex/rfq/lifi-swapped transfer that read as "still holding
   // EURe" would be refunded euros the orchestrator no longer holds.
   const swapRan = [...steps].some(

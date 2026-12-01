@@ -13,8 +13,6 @@ process.env.MG_ANCHOR_DOMAIN = "";
 process.env.MONERIUM_CLIENT_ID = "";
 process.env.MONERIUM_CLIENT_SECRET = "";
 
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
-
 const { initStore, store } = await import("../services/api/src/store.js");
 const { anchorPaymentMayHaveLeft, refreshPayout, sweepAnchorPayouts } = await import("../services/api/src/orchestrator.js");
 const { userTransfer } = await import("../services/api/src/transfers/user-transfer.js");
@@ -82,7 +80,7 @@ for (const state of ["PAYOUT_FUNDING_PENDING", "PAYOUT_READY"] as const) {
   await store.addTransfer({
     id: `t-stranded-${state}`,
     userId: "u-anchor-sweep",
-    quoteId: "q-anchor-sweep",
+    quoteId: `q-stranded-${state}`,
     rail: "cash",
     recipientName: "Recipient",
     recipientPhone: "+254700000000",
@@ -116,7 +114,7 @@ for (const state of ["PAYOUT_FUNDING_PENDING", "PAYOUT_READY"]) {
 await store.addTransfer({
   id: "t-uncertain",
   userId: "u-anchor-sweep",
-  quoteId: "q-anchor-sweep",
+  quoteId: "q-uncertain",
   rail: "cash",
   recipientName: "Recipient",
   recipientPhone: "+254700000000",

@@ -4,7 +4,7 @@
  * route's on-chain execute and the finalisation each hold a RELAYING reserve
  * (docs/postgres-store-design.md §2 rule 5) that a second caller, the
  * operator's reject and the expiry refuse, and that the sweep gives back
- * once it outlives the relay timeout. On db.json here, on Postgres 17 under
+ * once it outlives the relay timeout. On PGlite here, on Postgres 17 under
  * check:pg.
  *
  * The full Candide flow (candide-recovery-test.ts) runs the API against a
@@ -21,7 +21,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-candide-sweep-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.TRANSF_RPC_URL ??= "http://127.0.0.1:18545";
 // A recovery service that holds each request until the test lets it go,

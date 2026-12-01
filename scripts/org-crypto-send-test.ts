@@ -41,8 +41,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
 import { makeSoftwarePasskey } from "./_software-passkey.js";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-org-crypto-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.CANDIDE_CHAIN_ID = "84532";
 process.env.LOCAL_HARNESS = "";
@@ -274,18 +272,15 @@ try {
     assert.equal((await store.list("cryptoSends")).length, before, "nothing created");
   });
 
-  await check("two owner members on one passkey are refused as ambiguous", async () => {
+  await check("a second live membership of one user in one org is refused by the store", async () => {
+    // The ambiguous-signer case (two owner members on one passkey) cannot be
+    // written: members_live allows one live membership per user and org.
     await reset();
-    chain.nonce = 1n;
-    await store.addMember({ id: "m_anna_twin", orgId: "org_1", userId: "u_anna", email: "", role: "owner", status: "active", invitedAt: now, acceptedAt: now } as any);
-    try {
-      const id = await approvedRun();
-      const x = await call("POST", `/orgs/org_1/drafts/${id}/execute`, "u_payer");
-      assert.equal(x.status, 409, JSON.stringify(x.data));
-      assert.equal(x.data.code, "AMBIGUOUS_SIGNER");
-    } finally {
-      await store.updateMember("m_anna_twin", { status: "deactivated" } as any);
-    }
+    await assert.rejects(
+      async () => await store.addMember({ id: "m_anna_twin", orgId: "org_1", userId: "u_anna", email: "", role: "owner", status: "active", invitedAt: now, acceptedAt: now } as any),
+      /members_live/,
+    );
+    assert.equal(await store.findMember("m_anna_twin"), undefined, "the refused member was stored");
   });
 
   await check("every end but executed fails the send and gives the cap back; executed keeps it", async () => {
@@ -414,7 +409,8 @@ try {
     await store.addUser({
       id: "u_rogue", name: "Rogue", country: "DE", kycStatus: "approved", address: SAFE,
       wallet: { type: "candide-safe", deployed: true },
-      passkey: { credentialId: keys.anna.credentialId, publicKey: { alg: "ES256", jwk: keys.anna.jwk }, signCount: 0, rpId: "localhost" },
+      // Its own credential id: one passkey belongs to one user (users_credential_id).
+      passkey: { credentialId: "cred-rogue", publicKey: { alg: "ES256", jwk: keys.anna.jwk }, signCount: 0, rpId: "localhost" },
       passkeySafe: { status: "active", address: SAFE, threshold: 1, importedAt: now, passkeyPublicKey: planOwners[0] },
       createdAt: now,
     } as any);

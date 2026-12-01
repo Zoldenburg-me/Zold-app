@@ -50,7 +50,6 @@ await new Promise<void>((r) => receiver.listen(0, "127.0.0.1", r));
 process.env.TRANSF_CHAIN_ID = "31337";
 // capabilities() loads the chain config; a local RPC that is never called.
 process.env.TRANSF_RPC_URL = "http://127.0.0.1:8545";
-process.env.TRANSF_DB_PATH = path.join(os.tmpdir(), `zold-merchant-links-test-${process.pid}.json`);
 process.env.TRANSF_RATES_FIXED = JSON.stringify({ USD: 1.1379, INR: 109.87, KES: 147.53 });
 process.env.TRANSF_PUBLIC_URL = "";
 process.env.SHOPIFY_API_KEY = "zold-app-key";
@@ -60,7 +59,6 @@ process.env.CHECKOUT_SERVICE_ORIGIN = ORIGIN;
 process.env.CHECKOUT_WEBHOOK_URL = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/zold-hook`;
 process.env.CHECKOUT_WEBHOOK_SECRET = HOOK_SECRET;
 process.env.CHECKOUT_WEBHOOK_RETRY_BASE_MS = "20";
-rmSync(process.env.TRANSF_DB_PATH, { force: true });
 
 const { initStore, store } = await import("../services/api/src/store.js");
 const { capabilities } = await import("../services/api/src/capabilities.js");
@@ -333,9 +331,7 @@ await check("a fresh code exchanges once: {linkId, shop, orgName, payeeHandle, l
   assert.equal(again.body.code, "LINK_CODE_INVALID");
 });
 await check("the link secret is sealed at rest, never in the db file in the clear", async () => {
-  const { readFileSync } = await import("node:fs");
-  // The file on db.json; on Postgres (npm run check:pg) the rows as stored.
-  const raw = process.env.STORE_BACKEND === "postgres" ? JSON.stringify(await store.list("merchantLinks")) : readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
+  const raw = JSON.stringify(await store.list("merchantLinks"));
   assert.ok(!raw.includes(link.linkSecret));
   assert.ok((await store.findMerchantLink(link.linkId))!.linkSecretEnc);
 });
@@ -705,8 +701,7 @@ await check("a viewer may not revoke (403); another org's link id is 404", async
   assert.equal((await call("DELETE", `/api/orgs/${org.id}/merchant-links/${link.linkId}`, { user: viewer.id })).status, 403);
   assert.equal((await call("DELETE", `/api/orgs/${org2.id}/merchant-links/${link.linkId}`, { user: owner2.id })).status, 404);
 });
-// Postgres only: the JSON backend has no rollback (store/backend.ts).
-if (process.env.STORE_BACKEND === "postgres") await check("a revoke whose audit write, or whose hint, fails is undone whole: the link stays open and no hint is kept or sent", async () => {
+await check("a revoke whose audit write, or whose hint, fails is undone whole: the link stays open and no hint is kept or sent", async () => {
   deliveries.length = 0;
   const hintsBefore = (await store.list("outbox")).filter((r) => r.payload.linkId === link.linkId).length;
   const revokedAudits = async () => (await store.list("audit")).filter((e) => e.kind === "merchant_link.revoked" && JSON.stringify(e).includes(link.linkId)).length;
@@ -805,7 +800,6 @@ await check("every service call is audited with its credential and outcome, neve
 
 server.close();
 receiver.close();
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 if (failures.length) {
   console.error(`\nmerchant-links: ${failures.length} failed\n${failures.join("\n")}`);
   process.exit(1);

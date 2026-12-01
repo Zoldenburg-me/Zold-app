@@ -159,7 +159,6 @@ try {
 
   await t("a sub-cent SEPA amount is rounded to cents once, at the quote", async () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), "fx-subcent-"));
-    process.env.TRANSF_DB_PATH = path.join(dataDir, "db.json");
     try {
       const { createQuote } = await import("../services/api/src/fx.js");
       // Unrounded, 100.004 left €0.004 as a "fee" and 100.006 paid out €100.01.
@@ -169,7 +168,6 @@ try {
         assert.equal(q.receiveEur, cents, `receiveEur for ${sent}`);
       }
     } finally {
-      delete process.env.TRANSF_DB_PATH;
       rmSync(dataDir, { recursive: true, force: true });
     }
   });
@@ -190,7 +188,7 @@ try {
         PORT: String(apiPort),
         TRANSF_CHAIN_ID: "31337",
         LOCAL_HARNESS: "1",
-        TRANSF_DB_PATH: path.join(dataDir, "db.json"),
+        TRANSF_DATA_DIR: dataDir,
         TRANSF_RPC_URL: rpcUrl,
         TRANSF_RATES_URL: `http://127.0.0.1:${PORT}/v6/KEYSECRET/latest/EUR`,
       },

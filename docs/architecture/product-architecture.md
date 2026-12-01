@@ -72,7 +72,7 @@ flowchart LR
     BIZ[/business — org dashboard/]
     PUB[/pay, /r, /v, /invoice — public pages/]
     ADM[/admin — read-only console/]
-    API[(Zold API + JSON store)]
+    API[(Zold API + Postgres)]
   end
   subgraph Partners
     MON[Monerium<br/>EURe + IBAN]

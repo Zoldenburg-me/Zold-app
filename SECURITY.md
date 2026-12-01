@@ -10,8 +10,7 @@ The same contact is published at
 
 ## What this codebase is
 
-Zold runs on Base mainnet with real money at app.zoldhq.com, and on Base
-Sepolia with Monerium's sandbox at zoldhq.com. Its defaults are **mainnet
+Zold runs on Base mainnet with real money at app.zoldhq.com. Its defaults are **mainnet
 and production** (Base, Monerium production, the public Stellar network);
 testnets and sandboxes are selected by configuration. It is **not** operated
 as a licensed financial service: the euro account and SEPA are Monerium's.
@@ -43,14 +42,13 @@ The on-chain contracts the money sits behind are audited by their makers:
 
 Documented where they live rather than hidden:
 
-- The database is one JSON file (`store/db.ts`), written with mode 600.
+- The database is Postgres 17 (`store/pg/`), on unix sockets on the host.
   Credentials in it (Monerium OAuth tokens and API secrets, Shopify tokens,
   GetMyInvoices keys) are AES-256-GCM encrypted (`crypto-at-rest.ts`,
   `stored-secrets.ts`), and storing one refuses without a key. Names, emails,
-  IBANs and transfer records are **plaintext** in that file; a production
-  start refuses the file store unless `ALLOW_PLAINTEXT_STORE=1` acknowledges
-  it. Database backups are `age`-encrypted. Encrypted PII columns and
-  Postgres are planned.
+  IBANs and transfer records are **plaintext** columns. Backups are
+  encrypted: pgBackRest with a repository passphrase, the daily `pg_dump`
+  with `age`. Encrypted PII columns are planned.
 - Several external legs are proven only as far as their sandboxes allow;
   `docs/status.md` lists what has and has not run against the real
   counterparty. Read it before relying on any leg.

@@ -7,7 +7,7 @@ Linked from `AGENTS.md`.
 | | `npm run dev` | `npm run api` |
 |---|---|---|
 | chain | local hardhat 31337 | whatever `TRANSF_CHAIN_ID` says (8453 default) |
-| database | `data/db.dev.json`, **wiped every start** | `data/db.json`, preserved |
+| database | PGlite in the API's memory, **empty every start** | `DATABASE_URL`, default `pglite:data/pglite` (kept) |
 | passkey Safe deploy | **impossible** | works |
 
 Passkey Safe deployment goes through an ERC-4337 bundler and paymaster; local
@@ -22,8 +22,13 @@ EntryPoint, then a throwaway deployment op, never signed), recovery module and s
 forwarding, and that every configured wallet is in `wallets.json`
 (`docs/wallets.md`) — and exits 1 on any FAIL. `--chain 8453 --gas token` overrides.
 
-`npm run dev` wiping its own db is why test accounts vanish between runs — and
-why the live accounts in `data/db.json` must never be exercised with it.
+`npm run dev` starting empty is why test accounts vanish between runs.
+`DATABASE_URL=pglite:<dir>` is Postgres 17 in the API's process, migrated
+on open, kept in `<dir>`; `pglite:memory` keeps nothing. Unset, it is
+`pglite:<data dir>/pglite`; the data dir is `TRANSF_DATA_DIR`, default
+`data/` in the checkout. The API refuses `pglite:` under
+`NODE_ENV=production`. One process per directory: PGlite has no start lock,
+so nothing stops a second one opening it.
 
 Imported wallets sync only on chains with an RPC: `WALLET_SYNC_RPC_1=https://…`
 (or `WALLET_SYNC_RPCS='{"1":"https://…"}'`). Locally, point
@@ -87,9 +92,6 @@ file named by `AGE_IDENTITY_FILE` (an `age-plugin-yubikey` stub).
   sealed directory that is itself a symlink, so every archive it writes
   unseals. A link back in through the directory's own name (`../.private/key`)
   is kept by both. A failed unseal leaves nothing behind.
-- `npm run backup:db` is the only way to copy the database: an `age`-encrypted
-  file in `.local-backups/`, one per second: a second run in the same second
-  is refused. The store writes `data/db*.json` mode 600.
 
 ## Browser pane and new pages
 
@@ -177,21 +179,24 @@ Human testing on a test deployment follows `docs/test-round.md`; none runs now.
 | payments | `paylinks:test` `shopify:test` `shopify:orders:test` `receipt:test` `pay:test` `crypto:test` `convert:test` |
 | ops | `reconcile:test` `anchor:*:test` `country:policy:test` `segments:test` `onboarding:test` `gnosispay:test` |
 | live (network) | `travelrule:test` `trustline:test` `stellar:payout:live` `anchor:test` `eur:proof` |
-| store | `store-backend:test` (the store suite on JSON and PGlite) `pg-import:test` `store-gates:test` `oracle-host:test` (the host scripts parse, rendered config, units); `check:pg` (below) is NOT in check |
+| store | `store-backend:test` (the store suite on PGlite) `store-gates:test` `oracle-host:test` (the host scripts parse, rendered config, units); `check:pg` (below) is NOT in check |
 
 ## Postgres
 
-app.zoldhq.com runs the Postgres backend (`docs/postgres-store-design.md`)
-on the Oracle host (`docs/oracle-host.md`); local runs use the
-JSON store (`data/db.json`), the default.
+The store has one backend (`docs/postgres-store-design.md`), over Postgres
+or PGlite. app.zoldhq.com runs it on Postgres on the Oracle host
+(`docs/oracle-host.md`). `npm run dev` and the suites run on PGlite in
+memory: `scripts/_test-env.ts` sets `DATABASE_URL=pglite:memory` and a fresh
+temporary `TRANSF_DATA_DIR`, never inherited from the shell or `.env`.
 
-- `STORE_BACKEND=postgres` with `DATABASE_URL` (and `DATABASE_CA` for a TLS
-  host) puts the API on it, on any chain. On a real-money chain a host
+- `DATABASE_URL` (and `DATABASE_CA` for a TLS host) names the database, on
+  any chain. Under `NODE_ENV=production` the API refuses to start without
+  `DATABASE_URL` and `TRANSF_DATA_DIR`; the data dir then holds only the
+  operator enrolment file. On a real-money chain a host
   other than a unix socket or loopback needs `sslmode=verify-full` and
   `DATABASE_CA`, and an empty host must name its socket with `host=` (it
-  would otherwise fall back to `PGHOST`). `scripts/reencrypt-fields.ts` works on the
-  JSON store only; `scripts/backup-db.sh` then needs an explicit
-  `TRANSF_DB_PATH` (a `pg-export`). The API takes the one-process start lock and checks that
+  would otherwise fall back to `PGHOST`). On Postgres the API takes the
+  one-process start lock and checks that
   every migration is applied; it never migrates. The deploy migrates:
   `DATABASE_URL=<as the owner role> APP_ROLE=<app role> npm run db:migrate -- apply`
   runs `migrate()` and then `SELECT zold_grant_app('<app role>')`; `status`
@@ -206,7 +211,7 @@ JSON store (`data/db.json`), the default.
   fail; the next run drops what a killed run left. It refuses a server not
   on this machine unless `ZOLD_TEST_DB_REMOTE_OK=1` says it is disposable.
   It runs what PGlite cannot show (parallel connections, a second lock
-  holder), the grants, the import and export CLIs, and the API suites that
+  holder), the grants, and the API suites that
   hold the race tests, as the application role. Then
   `scripts/oracle-host-test.ts --pg`: the host's database step and checks
   under per-run role and database names, and a throwaway `initdb` cluster
@@ -214,52 +219,3 @@ JSON store (`data/db.json`), the default.
   path) started on the rendered `pg_hba.conf` and `pg_ident.conf`. Run it
   when you change `store/`, `services/api/migrations/`,
   `scripts/oracle-host/` or a path in the design note's §2.
-
-### db.json ↔ Postgres
-
-```bash
-npm run pg-import -- report <db.json>                  # no database, no env
-DATABASE_URL=… npm run pg-import -- import <db.json>    # after the migrations
-DATABASE_URL=… npm run pg-import -- verify <db.json>    # a lease's db.json
-DATABASE_URL=… npm run pg-export -- <out.json> [--ledger-history <out.jsonl.age>]
-DATABASE_URL=… npm run pg-export -- --verify <out.json> # an export
-```
-
-They need `DATABASE_URL` (and `DATABASE_CA`) and no other setting: no
-signing key, no chain. A database host other than this machine needs
-`sslmode=verify-full` and a CA, whatever the chain. They print collection
-names, counts, hashes and row ids, never a row. `report` exits 1 on any
-blocking finding; import and verify run it first.
-
-- **A source must be stable.** A db.json with a user who has no
-  organisation is refused: the load-time migration would give them one
-  under random ids on every load. Start the JSON API on it once, stop it,
-  then import.
-- **Verify the right way round.** `pg-import verify` is for a lease's
-  db.json: it runs the load-time migrations on the file first. An export is
-  checked as written with `pg-export --verify`; through those migrations an
-  export holding a signup made on Postgres (no organisation yet) is refused,
-  and one holding a dead session not yet pruned mismatches `sessions`.
-- **The clock.** Loading a db.json prunes dead sessions. A second import of
-  one file says "nothing changed" only while no session in it has died
-  since the first; after that it is refused as differing in `sessions`, and
-  the first import stands. A `verify` long after an import can differ in
-  `sessions` for the same reason; the import verifies in its own run.
-- **What the hash does not see.** Rows are hashed in stored order, each as
-  JSON with its keys sorted, so keys reordered inside a row hash the same.
-  The import keeps the key order by storing the text as written (`json`, not
-  `jsonb`), which `pg-import:test` checks; the verify would not catch it.
-- **Outbox rows the report passes and Postgres refuses**: an `attempts` past
-  the `integer` range, or a timestamp of a date that does not exist. The
-  import then rolls back and names the row and the SQLSTATE.
-- **Export and verify** read one `REPEATABLE READ, READ ONLY` transaction
-  under the start lock, so they refuse while an API runs. For a rollback,
-  first stop the API and set the application role `NOLOGIN` (design §6).
-- **The exported db.json is plain JSON**, mode 600, as the JSON backend
-  serves it. Write it only to the data directory it will be served from, or
-  encrypt it at once (`TRANSF_DB_PATH=<out.json> npm run backup:db`) and
-  delete the plain file.
-- **`ledger_history`** has no place in db.json: with history rows the export
-  refuses unless `--ledger-history` names a file, written only through the
-  pinned `age` (`npm run age:fetch`; `scripts/_age.sh` pins the linux-arm64
-  build the Oracle host needs too) to `.age-recipients`. Both files are published or neither.

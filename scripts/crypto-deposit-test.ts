@@ -83,7 +83,6 @@ try {
     env: process.env,
   });
   assert.equal(dep.status, 0, "deploy failed");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 
   const { encodeFunctionData } = await import("viem");
   const { initStore, store } = await import("../services/api/src/store.js");

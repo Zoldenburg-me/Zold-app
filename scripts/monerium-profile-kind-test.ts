@@ -26,8 +26,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-profile-kind-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.LOCAL_HARNESS = "";
 process.env.MONERIUM_TOKEN_ENCRYPTION_KEY = "test-encryption-key-for-profile-kind-32b";

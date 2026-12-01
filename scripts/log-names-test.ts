@@ -25,8 +25,6 @@ import { mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-log-names-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "84532";
 process.env.TRANSF_RPC_URL = "http://127.0.0.1:1"; // nothing here reads the chain
 

@@ -30,8 +30,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
 import { makeSoftwarePasskey } from "./_software-passkey.js";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-crypto-send-")), "db.json");
 process.env.CRYPTO_SEND_ENABLED = "1";
 // The ENS gateway on, so names under zoldhq.com are known to be page names.
 // Derived, not a literal: a throwaway key for this test only.
@@ -41,9 +39,6 @@ process.env.ENS_GATEWAY_KEY = (await import("viem")).keccak256((await import("vi
 
 const { store, initStore } = await import("../services/api/src/store.js");
 
-// The live rows, for arranging state no store method writes (store/db.ts).
-
-const dbm = await import("../services/api/src/store/db.js");
 const { addrs } = await import("../services/api/src/chain.js");
 const { FX } = await import("../services/api/src/config.js");
 const { safeFundedEurToday } = await import("../services/api/src/orchestrator.js");
@@ -294,12 +289,21 @@ try {
   });
 
   await t("an expired unsigned send stops counting and cannot be approved", async () => {
+    // Past the send's 10-minute approval window, by the clock the checks read.
+    const later = () => new Date(Date.now() + 11 * 60_000);
+    const liveBefore = await safeFundedEurToday("u-cs");
+    const laterBefore = await safeFundedEurToday("u-cs", later());
     const c = await create({ to: ALICE, confirmedAddress: ALICE, amount: "1" });
-    const before = await safeFundedEurToday("u-cs");
-    dbm.db.cryptoSends.find((x) => x.id === c.data.id)!.deadline = Math.floor(Date.now() / 1000) - 1;
-    assert.equal(before - (await safeFundedEurToday("u-cs")), 1);
-    const r = await post(`/crypto-sends/${c.data.id}/authorize`, { executionAssertion: await passkey.assert(c.data.safeExecution.challenge) });
-    assert.equal(r.status, 410);
+    assert.equal((await safeFundedEurToday("u-cs")) - liveBefore, 1, "it counts while it can still be signed");
+    assert.equal(await safeFundedEurToday("u-cs", later()), laterBefore, "and not once its window has closed");
+    const realNow = Date.now;
+    Date.now = () => realNow() + 11 * 60_000;
+    try {
+      const r = await post(`/crypto-sends/${c.data.id}/authorize`, { executionAssertion: await passkey.assert(c.data.safeExecution.challenge) });
+      assert.equal(r.status, 410);
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   await t("another passkey, or a signature over another challenge, is refused", async () => {
@@ -439,7 +443,7 @@ try {
     assert.equal((await store.findCryptoSend(lands))!.state, "SUBMITTED", "no receipt yet");
     await settleUnconfirmedCryptoSends(async () => { throw new Error("bundler down"); });
     assert.equal((await store.findCryptoSend(lands))!.state, "SUBMITTED", "a failed read changes nothing");
-    const hashOf = async (id: string) => dbm.db.cryptoSends.find((x) => x.id === id)!.userOpHash;
+    const hashOf = async (id: string) => (await store.findCryptoSend(id))!.userOpHash;
     await settleUnconfirmedCryptoSends(async (h) => ({ success: h === (await hashOf(lands)), txHash: "0xabc" }));
     assert.equal((await store.findCryptoSend(lands))!.state, "SENT");
     assert.equal((await store.findCryptoSend(lands))!.txHash, "0xabc");

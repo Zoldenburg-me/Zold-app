@@ -1,8 +1,7 @@
 /**
  * The parts of store methods that decide something, as pure functions over
- * rows, so the JSON backend (store.ts) and the Postgres backend
- * (store/pg/backend.ts) run the same code. Each mutates the row it is given,
- * as the method body did; the backend reads and writes the row around it.
+ * rows, kept apart from the SQL of store/pg/backend.ts. Each mutates the row
+ * it is given; the backend reads and writes the row around it.
  */
 import { nextProfileHistory } from "../domain/monerium-identity.js";
 import { settlementRef } from "../domain/invoices.js";
@@ -483,38 +482,6 @@ export function announceOutbox(listeners: (() => void)[]): void {
 export function newOutboxRow(d: OutboxDraft, now = new Date()): OutboxRow {
   const at = now.toISOString();
   return { id: `msg_${randomUUID()}`, kind: d.kind, payload: d.payload, ...(d.key !== undefined ? { key: d.key } : {}), createdAt: at, attempts: 0, nextAttemptAt: at };
-}
-
-const outboxDue = (r: OutboxRow, at: string) => !r.deliveredAt && !r.deadAt && r.nextAttemptAt <= at && (!r.claimedUntil || r.claimedUntil <= at);
-
-/** The JSON backend's claim: the due rows of `kinds`, oldest due first, up
- *  to `limit`, each claimed until `now + leaseMs` with its attempt counted. */
-export function claimOutboxOn(rows: OutboxRow[], limit: number, leaseMs: number, now: Date, kinds: readonly string[]): OutboxRow[] {
-  const at = now.toISOString();
-  const due = rows.filter((r) => kinds.includes(r.kind) && outboxDue(r, at)).sort((a, b) => (a.nextAttemptAt < b.nextAttemptAt ? -1 : a.nextAttemptAt > b.nextAttemptAt ? 1 : 0));
-  const until = new Date(now.getTime() + leaseMs).toISOString();
-  return due.slice(0, limit).map((r) => {
-    r.attempts += 1;
-    r.claimedUntil = until;
-    return r;
-  });
-}
-
-/** End claimed attempt `attempt` on the row; false when the row is not
- *  claimed, is done, or was claimed again since (its lease ran out). */
-export function settleOutboxOn(r: OutboxRow, attempt: number, outcome: OutboxOutcome, now: Date): boolean {
-  if (!r.claimedUntil || r.deliveredAt || r.deadAt || r.attempts !== attempt) return false;
-  delete r.claimedUntil;
-  if (outcome.ok) {
-    r.deliveredAt = now.toISOString();
-  } else if ("dead" in outcome) {
-    r.deadAt = now.toISOString();
-    r.lastError = outcome.error;
-  } else {
-    r.nextAttemptAt = new Date(now.getTime() + outcome.retryInMs).toISOString();
-    r.lastError = outcome.error;
-  }
-  return true;
 }
 
 /** A transfer moved no money and never will: settled, or CREATED and never

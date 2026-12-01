@@ -15,8 +15,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
 
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-free-")), "db.json");
-
 const { initStore, store } = await import("../services/api/src/store.js");
 const { createOrgRouter } = await import("../services/api/src/routes/orgs.js");
 const { CAPABILITIES, LIMITS } = await import("../services/api/src/domain/plans.js");

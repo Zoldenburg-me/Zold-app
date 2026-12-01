@@ -27,7 +27,6 @@ import path from "node:path";
 // A fresh store per run: the fixture hashes restart at 1 each run and the
 // store deduplicates on (txHash, logIndex), so a shared path would hand run
 // two run one's rows.
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-convert-")), "db.json");
 process.env.TRANSF_RATES_FIXED ??= JSON.stringify({ USD: 1.1379, KES: 147.53, INR: 109.87 });
 process.env.ALLOW_FIXED_RATES = "1";
 
@@ -35,7 +34,6 @@ const { store, initStore } = await import("../services/api/src/store.js");
 const { depositConversionBlocker, settleOnArrival, unconvertedUnits } =
   await import("../services/api/src/adapters/crypto-deposits.js");
 const { buildCryptoSettlement } = await import("../services/api/src/domain/invoices.js");
-const { migrateCryptoDepositHolding } = await import("../services/api/src/store/db.js");
 
 await initStore();
 
@@ -47,20 +45,23 @@ const check = async (label: string, fn: () => unknown | Promise<unknown>) => {
 };
 
 const mkUser = async (over: any = {}) => {
+  const id = `u-${Math.random().toString(16).slice(2)}`;
   const u: any = {
-    id: `u-${Math.random().toString(16).slice(2)}`,
+    id,
     name: "Zoldenburg UG", country: "DE", kycStatus: "approved",
     address: "0x1111111111111111111111111111111111111111",
     wallet: { type: "candide-safe", deployed: true },
     // safeDebitBlocker requires an ACTIVE passkey Safe at the user's own
     // address — the same check the send path uses, so a deposit cannot be
     // marked ready for a signature the account cannot produce.
-    passkey: { credentialId: "cred-1", publicKey: { x: "0x1", y: "0x2" } },
+    passkey: { credentialId: `cred-${id}`, publicKey: { x: "0x1", y: "0x2" } },
     passkeySafe: { status: "active", address: "0x1111111111111111111111111111111111111111" },
     createdAt: new Date().toISOString(),
-    paymentPage: { handle: "zold", autoConvert: true, settlementAsset: "EURE" },
+    paymentPage: { handle: `zold-${id.slice(2)}`, autoConvert: true, settlementAsset: "EURE" },
     ...over,
   };
+  // A handle names one page: each fixture user gets its own.
+  if (u.paymentPage) u.paymentPage = { ...u.paymentPage, handle: `zold-${id.slice(2)}` };
   await store.addUser(u);
   return u;
 };
@@ -257,40 +258,6 @@ await check("held, waiting and refused deposits have NO blocker — a refused sw
 });
 
 console.log("\nRows written with the old single state migrate on load");
-
-await check("each old state maps to settled + a holding; nothing else changes", () => {
-  const users: any[] = [
-    { id: "eu", paymentPage: { settlementAsset: "EURE" } },
-    { id: "us", paymentPage: { settlementAsset: "USDC" } },
-  ];
-  const row = (over: any) => ({ id: over.id, userId: "eu", token: "USDC", txs: [], detectedAt: "2026-09-01T00:00:00.000Z", updatedAt: "2026-09-02T00:00:00.000Z", reason: "kept", ...over });
-  const rows: any[] = [
-    row({ id: "cu", state: "CONVERTED", settlementAsset: "USDC" }),
-    row({ id: "cu-us", userId: "us", state: "CONVERTED", settlementAsset: "USDC" }),
-    row({ id: "ce", state: "CONVERTED", settlementAsset: "EURE", creditedEur: 9 }),
-    row({ id: "eure", token: "EURE", state: "CONVERTED", settlementAsset: "EURE" }),
-    row({ id: "det", state: "DETECTED", settlementAsset: "EURE" }),
-    row({ id: "ref-swap", state: "REFUSED", txs: [{ step: "safe.swap(usdc->eure)", hash: "0x1" }] }),
-    row({ id: "ref-kyc", state: "REFUSED" }),
-    row({ id: "unc", state: "UNCONFIRMED", txs: [{ step: "safe.swap(usdc->eure).unconfirmed", hash: "0x2" }] }),
-  ];
-  migrateCryptoDepositHolding(rows, users);
-  const by = (id: string) => rows.find((r) => r.id === id);
-  assert.deepEqual([by("cu").holding, by("cu").settledAt], ["held", "2026-09-02T00:00:00.000Z"]);
-  assert.equal(by("cu-us").holding, "none", "USDC on a USDC-settling page has nothing to convert");
-  assert.deepEqual([by("ce").holding, by("ce").settlementAsset, by("ce").settledAt], ["converted", "EURE", "2026-09-02T00:00:00.000Z"]);
-  assert.equal(by("eure").holding, "none");
-  assert.deepEqual([by("det").holding, by("det").settledAt, by("det").settlementAsset], ["awaiting_approval", undefined, "USDC"],
-    "never settled before, so the sweep settles it once");
-  assert.deepEqual([by("ref-swap").holding, by("ref-swap").settledAt], ["refused", undefined]);
-  assert.deepEqual([by("ref-kyc").holding, by("ref-kyc").settledAt], ["held", undefined], "a detection-time refusal is money held");
-  assert.ok(rows.every((r) => !("state" in r)), "the old field is gone");
-  assert.ok(rows.every((r) => r.reason === "kept"), "the reason survives");
-  assert.deepEqual([by("unc").holding, by("unc").settledAt], ["unconfirmed", undefined], "a swap that may still land is not offered again");
-  assert.equal(rows.length, 8, "no row is dropped");
-  migrateCryptoDepositHolding(rows, users);
-  assert.equal(by("cu").holding, "held", "running it twice changes nothing");
-});
 
 console.log("\nThe tax record: valued at receipt, gain measured, tied to the invoice");
 
@@ -577,16 +544,6 @@ await check("an uncertain swap names its transaction once its userOp resolves, a
   assert.match(reverted.reason ?? "", /reverted/);
   assert.ok(reverted.txs.some((t) => t.step === "safe.swap(usdc->eure).reverted" && t.hash === revTx));
   assert.ok(!conversionOutputs(await store.list("cryptoDeposits"))(revTx, 1, u.id), "a reverted swap delivered nothing to leave out");
-});
-
-await check("a row with neither state nor holding is migrated, not skipped", () => {
-  const rows: any[] = [
-    { id: "bare", userId: "eu", token: "USDC", txs: [] },
-    { id: "bare-eure", userId: "eu", token: "EURE", txs: [] },
-    { id: "done", userId: "eu", token: "USDC", holding: "held", txs: [] },
-  ];
-  migrateCryptoDepositHolding(rows, [{ id: "eu", paymentPage: { settlementAsset: "EURE" } } as any]);
-  assert.deepEqual(rows.map((r) => r.holding), ["awaiting_approval", "none", "held"]);
 });
 
 await check("the executed swap is recorded before settling, and a failed settle leaves it unconfirmed", () => {

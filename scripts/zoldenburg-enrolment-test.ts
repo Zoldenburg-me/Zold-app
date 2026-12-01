@@ -19,8 +19,6 @@ import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(os.tmpdir(), "zold-enrol-")), "db.json");
 process.env.RECOVERY_IBAN_HMAC_KEY = "k".repeat(40);
 process.env.CANDIDE_RECOVERY_GUARDIAN_ADDRESS = `0x${"9".repeat(40)}`;
 
@@ -268,7 +266,9 @@ await t("armed only for Zoldenburg's current guardian, not another address on th
 });
 
 await t("one account that throws does not stop the sweep for the next", async () => {
-  await store.addUser({ ...structuredClone(await user()), id: "u2", email: "b@example.com", zoldenburgEnrolment: undefined } as any);
+  const u1 = structuredClone(await user());
+  // Its own passkey: one credential belongs to one user (users_credential_id).
+  await store.addUser({ ...u1, id: "u2", email: "b@example.com", passkey: { ...u1.passkey!, credentialId: "cred-u2" }, zoldenburgEnrolment: undefined } as any);
   open = await E.issueEnrolmentCode(await user(), at(70));
   const second = await E.issueEnrolmentCode((await store.findUser("u2"))!, at(70));
   const seen: string[] = [];

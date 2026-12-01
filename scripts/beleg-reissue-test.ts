@@ -40,8 +40,6 @@ import express from "express";
 import { forEachSeq } from "../services/api/src/seq.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-beleg-reissue-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 
 const { initStore, store } = await import("../services/api/src/store.js");

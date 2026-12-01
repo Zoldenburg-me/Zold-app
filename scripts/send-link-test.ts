@@ -14,8 +14,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-send-link-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.TRANSF_RPC_URL ??= "http://127.0.0.1:18545";
 process.env.LOCAL_HARNESS = "";
@@ -23,9 +21,6 @@ process.env.CRYPTO_SEND_ENABLED = "1";
 
 const { initStore, store } = await import("../services/api/src/store.js");
 
-// The live rows, for arranging state no store method writes (store/db.ts).
-
-const dbm = await import("../services/api/src/store/db.js");
 const { resolveOrg } = await import("../services/api/src/routes/org-context.js");
 const { createInvoiceLinkRouter, notifyRequester } = await import("../services/api/src/routes/business/invoice-links.js");
 const { createInvoiceRoutes } = await import("../services/api/src/routes/business/invoices.js");
@@ -99,7 +94,9 @@ const transfer = async (over: Record<string, unknown> = {}) => {
 };
 const cryptoSend = async (over: Record<string, unknown> = {}) => {
   const id = `cs_${++seq}`;
-  dbm.db.cryptoSends.push({ id, userId: "u_tony", to: WALLET, token: "EURE", amount: "11.45", capEur: 11.45, state: "SUBMITTED", deadline: Math.floor(Date.now() / 1000) + 600, createdAt: new Date().toISOString(), updatedAt: now, ...over } as any);
+  const held = await store.holdDailyCap(`test:${id}`, 11.45, 1e9, () => 0);
+  if (!held.ok) throw new Error("cap hold refused");
+  await store.addCryptoSendUnderHold({ id, userId: "u_tony", to: WALLET, token: "EURE", amount: "11.45", capEur: 11.45, state: "SUBMITTED", deadline: Math.floor(Date.now() / 1000) + 600, createdAt: new Date().toISOString(), updatedAt: now, ...over } as any, held.holdId);
   return id;
 };
 
@@ -346,9 +343,10 @@ await check("the limit is checked last: a refusal for anything else is the same 
 await check("a wallet send past its deadline cannot be claimed, so it never goes out while its link reads to pay", async () => {
   const l = await newLink("13");
   await fill(l.token, { payTo: { kind: "wallet", chainId: CHAIN_ID, address: WALLET } });
-  const id = await cryptoSend({ state: "CREATED" });
+  const deadline = Math.floor(Date.now() / 1000) + 2;
+  const id = await cryptoSend({ state: "CREATED", deadline });
   assert.equal((await call("POST", `/api/orgs/org_p/invoices/${l.id}/paying`, "u_tony", { cryptoSendId: id })).status, 200);
-  (dbm.db.cryptoSends.find((x) => x.id === id) as any).deadline = Math.floor(Date.now() / 1000) - 1;
+  await new Promise((r) => setTimeout(r, (deadline + 1) * 1000 - Date.now()));
   assert.equal((await listed(l.id)).state, "SUBMITTED", "the link is to pay again");
   assert.equal(await store.claimCryptoSend(id), false, "authorize can no longer claim it");
   assert.equal((await store.findCryptoSend(id))?.state, "CREATED");
@@ -384,8 +382,8 @@ await check("the maker reads a send link again; another member cannot", async ()
 });
 
 await check("reconciling an issued invoice closes its open payment link", async () => {
-  dbm.db.invoices.push({ id: "inv_out", orgId: "org_p", direction: "outgoing", linkTokenHash: "h_out", state: "SUBMITTED", lines: [], currency: "EUR", total: "50.00", createdByMemberId: "m_tony", createdAt: now, updatedAt: now } as any);
-  dbm.db.paymentRequests.push({ id: "pr_out", orgId: "org_p", userId: "u_tony", invoiceId: "inv_out", handle: "tony", code: "ABCD1234", state: "OPEN", payments: [], expiresAt: new Date(Date.now() + 86_400_000).toISOString(), createdAt: now, updatedAt: now } as any);
+  await store.addInvoice({ id: "inv_out", orgId: "org_p", direction: "outgoing", linkTokenHash: "h_out", state: "SUBMITTED", lines: [], currency: "EUR", total: "50.00", createdByMemberId: "m_tony", createdAt: now, updatedAt: now } as any);
+  await store.addPaymentRequest({ id: "pr_out", orgId: "org_p", userId: "u_tony", invoiceId: "inv_out", handle: "tony", code: "ABCD1234", state: "OPEN", payments: [], expiresAt: new Date(Date.now() + 86_400_000).toISOString(), createdAt: now, updatedAt: now } as any);
   const r = await call("POST", "/api/orgs/org_p/invoices/inv_out/reconcile", "u_tony", { note: "paid by cheque" });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.invoice.state, "RECONCILED");

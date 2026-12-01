@@ -149,7 +149,7 @@ services/api/src/
   orchestrator.ts      transfer state machine and compensation (the money path)
   fx.ts  rates.ts      quoting and live mid-rates
   liquidity.ts         venue seam; one venue per file in liquidity/
-  store.ts             data access; row shapes in store/types.ts, file db in store/db.ts
+  store.ts             data access; row shapes in store/types.ts, Postgres/PGlite in store/pg/
   http/                policy.ts, sessions.ts, guards.ts, pending.ts
   routes/              auth, users, transfers, monerium, orgs, business/, documents,
                        payment-requests, payment-page, receipt-shares, shopify,
@@ -207,7 +207,7 @@ npm run check           # typecheck, contracts and every offline test suite
 | | `npm run dev` | `npm run api` |
 |---|---|---|
 | chain | local hardhat (31337) | `TRANSF_CHAIN_ID` (default 8453) |
-| database | `data/db.dev.json`, wiped every start | `data/db.json`, kept |
+| database | PGlite in memory, empty every start | `DATABASE_URL`, default PGlite in `data/pglite`, kept |
 | passkey Safe deploy | not possible (no bundler/paymaster) | works |
 
 Sending a payment end to end needs `npm run api` against Base Sepolia or

@@ -55,7 +55,8 @@ function preflight(stub: Stub = {}, env: Record<string, string> = {}) {
     env: {
       PATH: process.env.PATH,
       HOME: TMP,
-      TRANSF_DB_PATH: path.join(TMP, "db.json"),
+      TRANSF_DATA_DIR: TMP,
+      DATABASE_URL: "pglite:memory",
       // The app on the local chain, as candide-matrix-test: config then accepts
       // the hardhat keys. Its RPC is never called (the stub refuses it).
       TRANSF_CHAIN_ID: "31337",

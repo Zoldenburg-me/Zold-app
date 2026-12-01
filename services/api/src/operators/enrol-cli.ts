@@ -15,7 +15,7 @@
  * the open enrolment. An existing operator with the same email gets the new
  * passkey added; it is the way back in when every passkey is lost.
  *
- * Run it with the deployment's environment (TRANSF_DB_PATH, ADMIN_ORIGIN), so
+ * Run it with the deployment's environment (TRANSF_DATA_DIR, DATABASE_URL, ADMIN_ORIGIN), so
  * the file lands in the store the API reads. It lives under services/api/src
  * because the production branch keeps nothing else.
  */
@@ -31,7 +31,7 @@ if (process.argv.slice(2).some((a) => /^--(name|email)\b/.test(a))) {
 // Without the deployment's ADMIN_ORIGIN the link would name the wrong host,
 // and the enrolment file likely lands beside a store the API does not read.
 if (OPERATOR.hardened && !OPERATOR.adminOriginExplicit) {
-  console.error("operator:enrol needs the deployment's environment: set ADMIN_ORIGIN (and TRANSF_DB_PATH) as the API has them");
+  console.error("operator:enrol needs the deployment's environment: set ADMIN_ORIGIN (and DATABASE_URL, TRANSF_DATA_DIR) as the API has them");
   process.exit(2);
 }
 

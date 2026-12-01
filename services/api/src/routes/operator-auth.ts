@@ -242,7 +242,7 @@ export function createOperatorAuthRouter() {
       if (live.length === 1 && live[0].credentialId === credential.credentialId) {
         return res.status(409).json({ error: "this is your only passkey for this admin host: add another before removing it", code: "LAST_PASSKEY" });
       }
-      // Audit first: the JSON store's tx does not roll back, so a failed audit must remove nothing.
+      // Audit first, so a failed audit removes nothing.
       await store.audit(auditEntry("operator.passkey_removed", { operator: `operator:${operator.id}`, operatorName: operator.name, passkey: credential.label }));
       await store.removeOperatorCredential(operator.id, credential.credentialId);
       res.json({ operator: publicOperator((await store.findOperator(operator.id))!) });

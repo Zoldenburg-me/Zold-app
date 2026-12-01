@@ -309,7 +309,6 @@ try {
   assert.equal(spawnSync(process.execPath, [bin("tsx"), "scripts/deploy.ts"], { cwd: ROOT, stdio: "inherit", env: { ...process.env, TRANSF_RPC_URL: RPC_URL } }).status, 0, "deploy failed");
 
   console.log("2/4 API with a stub Candide recovery service…");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
   const apiEnv: Record<string, string> = {
     TRANSF_API_PORT: String(API_PORT),
     TRANSF_RPC_URL: RPC_URL,
@@ -351,7 +350,7 @@ try {
     await fetch(`${API}/api/health`);
   };
 
-  opKit = await operatorKit({ base: API, origin: API, rpId: "127.0.0.1", dataDir: path.dirname(process.env.TRANSF_DB_PATH!) });
+  opKit = await operatorKit({ base: API, origin: API, rpId: "127.0.0.1", dataDir: process.env.TRANSF_DATA_DIR! });
   const health = await call("/api/health");
   assert.equal(health.data.capabilities?.emailSmsRecovery, true, "capability must be published when the service URL is set");
 

@@ -40,7 +40,6 @@ import { companyOrg, businessOrg, member } from "./_org-fixtures.js";
 
 const GUARDIAN = "0x6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a";
 const FOREIGN = "0x7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b";
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-org-recovery-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.CANDIDE_CHAIN_ID = "84532";
 process.env.LOCAL_HARNESS = "";
@@ -50,8 +49,6 @@ process.env.ORG_SAFE_QUEUE_ENABLED = "1";
 process.env.CANDIDE_RECOVERY_GUARDIAN_ADDRESS = GUARDIAN;
 
 const { initStore, store } = await import("../services/api/src/store.js");
-// The live rows, for arranging state no store method writes (store/db.ts).
-const dbm = await import("../services/api/src/store/db.js");
 const { resolveOrg } = await import("../services/api/src/routes/org-context.js");
 const { createSafeOpRoutes, opSignRefusal } = await import("../services/api/src/routes/business/safe-ops.js");
 const { createOrgRecoveryRoutes } = await import("../services/api/src/routes/business/org-recovery.js");
@@ -391,17 +388,22 @@ try {
     id = await queue(false);
     op = (await store.findSafeOp(id))!;
     assert.ok(op.userOperation.toLowerCase().includes(strip(GUARDIAN)));
-    // No store method rewrites an op's guardian: the stored row is set by hand.
-    dbm.db.safeOps.find((o) => o.id === id)!.guardianAddress = FOREIGN;
-    await refused(id);
+    // No store method rewrites an op's guardian: the queued op is cancelled
+    // and stored again under a new id with the field changed.
+    const restored = async (from: string, guardianAddress?: string) => {
+      const { guardianAddress: _, ...was } = (await store.findSafeOp(from))!;
+      await store.endPendingSafeOp(from, { state: "CANCELLED", reason: "test: stored again" });
+      const again = `${from}_again`;
+      await store.addSafeOp({ ...was, id: again, ...(guardianAddress ? { guardianAddress } : {}) } as any);
+      return again;
+    };
+    await refused(await restored(id, FOREIGN));
 
     // An op queued before the field existed: the substring check decides.
-    id = await queue(false);
-    delete dbm.db.safeOps.find((x) => x.id === id)!.guardianAddress;
+    id = await restored(await queue(false));
     assert.equal((await sign("anna", id, "org_2")).status, 201, "a legacy op that names the guardian may be signed");
     await end(id);
-    id = await queue(true);
-    delete dbm.db.safeOps.find((x) => x.id === id)!.guardianAddress;
+    id = await restored(await queue(true));
     await refused(id);
     modules[SAFE2.toLowerCase()] = fresh();
   });

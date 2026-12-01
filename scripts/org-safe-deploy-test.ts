@@ -37,8 +37,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
 import { makeSoftwarePasskey } from "./_software-passkey.js";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-org-safe-deploy-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 process.env.CANDIDE_CHAIN_ID = "84532";
 process.env.LOCAL_HARNESS = "";

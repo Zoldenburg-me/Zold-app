@@ -33,8 +33,6 @@ import path from "node:path";
 import express from "express";
 import { makeSoftwarePasskey } from "./_software-passkey.js";
 import { NOW, activeEurAccount, businessOrg, member } from "./_org-fixtures.js";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-biz-crypto-")), "db.json");
 process.env.CRYPTO_SEND_ENABLED = "1";
 process.env.MONERIUM_CLIENT_ID = "";
 process.env.MONERIUM_CLIENT_SECRET = "";
@@ -63,9 +61,6 @@ process.env.MONERIUM_BASE_URL = `http://127.0.0.1:${(fake.address() as any).port
 
 const { initStore, store } = await import("../services/api/src/store.js");
 
-// The live rows, for arranging state no store method writes (store/db.ts).
-
-const dbm = await import("../services/api/src/store/db.js");
 const { createDraftRoutes } = await import("../services/api/src/routes/business/drafts.js");
 const { createInvoiceRoutes } = await import("../services/api/src/routes/business/invoices.js");
 const { createInvoiceLinkRouter } = await import("../services/api/src/routes/business/invoice-links.js");
@@ -176,13 +171,13 @@ try {
 
   await t("a contact edit between review and execution holds the run; nothing is created", async () => {
     const id = await approvedRun();
-    const before = dbm.db.cryptoSends.length;
+    const before = (await store.list("cryptoSends")).length;
     await setWallet(MALLORY);
     const x = await call("POST", `/orgs/org_1/drafts/${id}/execute`, "u_owner");
     await setWallet(ALICE);
     assert.equal(x.status, 409, JSON.stringify(x.data));
     assert.equal(x.data.draft.state, "INVALID_DATA");
-    assert.equal(dbm.db.cryptoSends.length, before);
+    assert.equal((await store.list("cryptoSends")).length, before);
   });
 
   await t("a contact edit between execution and the signature sends nothing and fails the run", async () => {
@@ -346,7 +341,7 @@ try {
 
   await t("a supplier's invoice paid to their wallet follows its send: Paid when sent, waiting again when it fails", async () => {
     // A gated dollar account beside the euro one: the run is still funded from the euro account's Safe.
-    dbm.db.accounts.push({ id: "acc_usd", orgId: "org_1", currency: "USD", status: "gated", label: "USD", createdAt: now, updatedAt: now } as any);
+    await store.addAccount({ id: "acc_usd", orgId: "org_1", currency: "USD", status: "gated", label: "USD", createdAt: now, updatedAt: now } as any);
     for (const ok of [true, false]) {
       const { inv, draft } = await paidInvoice(ok ? "USD" : "EUR");
       assert.equal(draft.source.accountId, "acc_1");
@@ -419,12 +414,18 @@ try {
   await t("an expired approval reads FAILED, cannot be submitted, and the run says so", async () => {
     const id = await approvedRun();
     const [cs] = (await call("POST", `/orgs/org_1/drafts/${id}/execute`, "u_owner")).data.cryptoSends;
-    dbm.db.cryptoSends.find((x) => x.id === cs.cryptoSendId)!.deadline = Math.floor(Date.now() / 1000) - 1;
-    assert.equal((await call("GET", `/orgs/org_1/drafts/${id}`, "u_owner")).data.draft.state, "FAILED");
-    assert.equal((await call("POST", `/crypto-sends/${cs.cryptoSendId}/authorize`, "u_owner", { executionAssertion: await passkey.assert(cs.safeExecution.challenge) })).status, 410);
-    const x = await call("POST", `/orgs/org_1/drafts/${id}/execute`, "u_owner");
-    assert.equal(x.status, 409);
-    assert.match(x.data.error, /failed/i);
+    // Past the send's 10-minute approval window, by the clock the deadline checks read.
+    const realNow = Date.now;
+    Date.now = () => realNow() + 11 * 60_000;
+    try {
+      assert.equal((await call("GET", `/orgs/org_1/drafts/${id}`, "u_owner")).data.draft.state, "FAILED");
+      assert.equal((await call("POST", `/crypto-sends/${cs.cryptoSendId}/authorize`, "u_owner", { executionAssertion: await passkey.assert(cs.safeExecution.challenge) })).status, 410);
+      const x = await call("POST", `/orgs/org_1/drafts/${id}/execute`, "u_owner");
+      assert.equal(x.status, 409);
+      assert.match(x.data.error, /failed/i);
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   await t("two executes at once: one send survives, the loser's is failed; an unconfirmed send keeps the run sending", async () => {

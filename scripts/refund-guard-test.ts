@@ -10,8 +10,6 @@ import { rmSync } from "node:fs";
 process.env.TRANSF_RPC_URL = "https://polygon-amoy.example.invalid";
 process.env.ALLOW_DEV_KEYS_ON_EXTERNAL_RPC = "1";
 
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
-
 const { initStore, store } = await import("../services/api/src/store.js");
 const { compensateTransfer } = await import("../services/api/src/orchestrator.js");
 

@@ -20,8 +20,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-admin-")), "db.json");
 // No real partner credentials in a test, and a key so a token can be stored.
 for (const k of ["MONERIUM_CLIENT_ID", "MONERIUM_CLIENT_SECRET", "MONERIUM_OAUTH_CLIENT_ID"]) process.env[k] = "";
 process.env.MONERIUM_TOKEN_ENCRYPTION_KEY = "admin-test-encryption-key-0123456789abcdef";
@@ -102,7 +100,7 @@ app.use("/api", createAdminUsersRouter());
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((r) => server.once("listening", () => r()));
 const API = `http://127.0.0.1:${(server.address() as any).port}`;
-const kit = await operatorKit({ base: API, origin: OPERATOR_CONFIG.adminOrigin, rpId: OPERATOR_CONFIG.rpId, dataDir: path.dirname(process.env.TRANSF_DB_PATH!) });
+const kit = await operatorKit({ base: API, origin: OPERATOR_CONFIG.adminOrigin, rpId: OPERATOR_CONFIG.rpId, dataDir: process.env.TRANSF_DATA_DIR! });
 const get = async (p: string, token: string | null = kit.sessionToken) => {
   const res = await realFetch(`${API}${p}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
   return { status: res.status, text: await res.text() };
@@ -215,14 +213,14 @@ await check("a Stellar payout hash shows once in the route list, a legacy one st
   const H2 = "cd".repeat(32);
   const pickup = { referenceCode: "R1", provider: "anchor:test", status: "PENDING", anchorTransactionId: "anchor-tx" };
   await store.addTransfer({
-    id: "t_anchor_sent", userId: "u_live", quoteId: "q", rail: "cash", state: "PAYOUT_READY", sendEur: 10, receiveKes: 1000,
+    id: "t_anchor_sent", userId: "u_live", quoteId: "q_t_anchor_sent", rail: "cash", state: "PAYOUT_READY", sendEur: 10, receiveKes: 1000,
     recipientName: "Payee", recipientPhone: "+254700000000", createdAt: now, updatedAt: now,
     txs: [{ step: "anchor.payment.pending", hash: "0x" }, { step: "anchor.payment.sent", hash: H }],
     pickup: { ...pickup, anchorPaymentHash: H },
   } as any);
   // Before anchor.payment.sent existed, the pickup was the only record of the hash.
   await store.addTransfer({
-    id: "t_anchor_legacy", userId: "u_live", quoteId: "q", rail: "cash", state: "PAYOUT_READY", sendEur: 10, receiveKes: 1000,
+    id: "t_anchor_legacy", userId: "u_live", quoteId: "q_t_anchor_legacy", rail: "cash", state: "PAYOUT_READY", sendEur: 10, receiveKes: 1000,
     recipientName: "Payee", recipientPhone: "+254700000000", createdAt: now, updatedAt: now,
     txs: [{ step: "bridge.xyz.deposit.transfer", hash: "0x33" }],
     pickup: { ...pickup, anchorPaymentHash: H2 },
@@ -237,7 +235,7 @@ await check("a pickup hash that differs from the recorded send is still shown", 
   const H = "ef".repeat(32);
   const H3 = "12".repeat(32);
   await store.addTransfer({
-    id: "t_anchor_differs", userId: "u_live", quoteId: "q", rail: "cash", state: "MANUAL_REVIEW", sendEur: 10, receiveKes: 1000,
+    id: "t_anchor_differs", userId: "u_live", quoteId: "q_t_anchor_differs", rail: "cash", state: "MANUAL_REVIEW", sendEur: 10, receiveKes: 1000,
     recipientName: "Payee", recipientPhone: "+254700000000", createdAt: now, updatedAt: now,
     txs: [{ step: "anchor.payment.sent", hash: H }],
     pickup: { referenceCode: "R1", provider: "anchor:test", status: "PENDING", anchorTransactionId: "anchor-tx", anchorPaymentHash: H3 },
@@ -295,7 +293,7 @@ await check("change email takes effect unconfirmed and is audited without either
 
 await check("delete refuses a user with work in flight or who is an org's last owner", async () => {
   await store.addUser(plainUser("u_busy", "busy@example.com"));
-  await store.addTransfer({ id: "t_busy", userId: "u_busy", quoteId: "q", rail: "sepa", state: "DEBITED", sendEur: 5, txs: [], createdAt: now, updatedAt: now } as any);
+  await store.addTransfer({ id: "t_busy", userId: "u_busy", quoteId: "q_t_busy", rail: "sepa", state: "DEBITED", sendEur: 5, txs: [], createdAt: now, updatedAt: now } as any);
   const busy = await kit.call("DELETE", "/api/admin/users/u_busy");
   assert.equal(busy.status, 409);
   assert.deepEqual([busy.body.code, busy.body.transferIds], ["IN_FLIGHT", ["t_busy"]]);
@@ -312,7 +310,7 @@ await check("delete refuses a user with work in flight or who is an org's last o
 await check("delete erases the user, its sessions and member rows, and keeps the money rows", async () => {
   await store.addUser({ ...plainUser("u_gone", "gone@example.com"), paymentPage: { handle: "gone" } });
   await store.addSession({ id: "s_gone", userId: "u_gone", tokenHash: "h-gone", createdAt: now, expiresAt: new Date(Date.now() + 3_600_000).toISOString() } as any);
-  await store.addTransfer({ id: "t_gone", userId: "u_gone", quoteId: "q", rail: "sepa", state: "PAID", sendEur: 5, txs: [], createdAt: now, updatedAt: now } as any);
+  await store.addTransfer({ id: "t_gone", userId: "u_gone", quoteId: "q_t_gone", rail: "sepa", state: "PAID", sendEur: 5, txs: [], createdAt: now, updatedAt: now } as any);
   await store.addOrganisation({ id: "org_gone", type: "personal", name: "Gone", createdAt: now, updatedAt: now } as any);
   await store.addMember({ id: "m_gone", orgId: "org_gone", userId: "u_gone", email: "gone@example.com", name: "Gone", role: "owner", status: "active", invitedAt: now } as any);
   const r = await kit.call("DELETE", "/api/admin/users/u_gone");

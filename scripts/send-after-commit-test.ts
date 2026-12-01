@@ -9,7 +9,6 @@
  * - An after-commit hook that throws is logged; the rest run and the
  *   committed transaction still resolves.
  * - Postgres (PGlite) whose COMMIT fails: the held 2xx never goes out.
- * - JSON whose file write fails: nothing is answered, and the process exits 1.
  * - `fetch` and `writeAndWait` refuse inside a transaction, not outside.
  *
  * Offline.  npm run send-after-commit:test
@@ -17,7 +16,6 @@
 // Must be first: pins chain, keys and a throwaway database.
 import "./_local-chain.js";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -26,7 +24,6 @@ import { PGlite } from "@electric-sql/pglite";
 import express from "express";
 
 const tmp = mkdtempSync(path.join(tmpdir(), "zold-send-commit-"));
-process.env.TRANSF_DB_PATH = path.join(tmp, "db.json");
 
 const { initStore, store } = await import("../services/api/src/store.js");
 const { deferToCommit } = await import("../services/api/src/store/backend.js");
@@ -96,7 +93,7 @@ async function serve(a: express.Express) {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
 }
 
-// ── JSON ──────────────────────────────────────────────────────────────────
+// ── The API store (PGlite) ───────────────────────────────────────────────────────────────
 {
   const { url, close } = await serve(app(store));
   try {
@@ -106,7 +103,7 @@ async function serve(a: express.Express) {
     assert.equal(r.headers.get("set-cookie"), null, "a cookie set inside the dropped transaction does not go out");
     assert.equal(r.headers.get("location"), null);
     assert.equal(r.headers.get("x-before"), "kept", "a header set before the transaction is restored, not removed");
-    console.log("ok - JSON: a send then a throw answers 500, without the headers set inside the transaction");
+    console.log("ok - the API store: a send then a throw answers 500, without the headers set inside the transaction");
 
     const nested = await fetch(`${url}/nested-then-throw`, { method: "POST" });
     assert.equal(nested.status, 500);
@@ -115,7 +112,7 @@ async function serve(a: express.Express) {
     const twice = await fetch(`${url}/twice`, { method: "POST" });
     assert.equal(twice.status, 500, "a second send inside one transaction fails it at once");
     assert.deepEqual(await twice.json(), { error: "internal" });
-    console.log("ok - JSON: a second send in one transaction fails at once");
+    console.log("ok - the API store: a second send in one transaction fails at once");
 
     const ok = await fetch(`${url}/commit`, { method: "POST" });
     assert.equal(ok.status, 201);
@@ -186,66 +183,6 @@ async function serve(a: express.Express) {
     await pg.close();
   }
   console.log("ok - Postgres: a COMMIT that fails answers 500, never the held 201");
-}
-
-// ── JSON whose file write fails: nothing answered, exit 1 ─────────────────
-{
-  const dir = mkdtempSync(path.join(tmpdir(), "zold-send-commit-child-"));
-  const child = spawn(
-    process.execPath,
-    [
-      "--import",
-      "tsx",
-      "--input-type=module",
-      "-e",
-      `
-      import fs from "node:fs";
-      import { syncBuiltinESMExports } from "node:module";
-      import express from "express";
-      const { initStore, store } = await import("./services/api/src/store.ts");
-      const { sendAfterCommit } = await import("./services/api/src/http/send-after-commit.ts");
-      await initStore();
-      const now = new Date().toISOString();
-      await store.addOrganisation({ id: "org_c", type: "business", name: "Before", createdAt: now, updatedAt: now }, false);
-      const app = express().use(sendAfterCommit);
-      app.post("/commit", async (_req, res) => {
-        fs.renameSync = () => { throw Object.assign(new Error("refused"), { code: "EIO" }); };
-        syncBuiltinESMExports();
-        await store.tx(async (t) => {
-          await t.updateOrganisation("org_c", { name: "Refused" });
-          res.status(201).json({ ok: true });
-        });
-      });
-      const server = app.listen(0, "127.0.0.1", () => console.log("port " + server.address().port));
-      `,
-    ],
-    { cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, TRANSF_DB_PATH: path.join(dir, "db.json") } },
-  );
-  let stderr = "";
-  child.stderr.on("data", (d) => (stderr += d));
-  const exited = new Promise<number | null>((r) => child.once("exit", (code) => r(code)));
-  const port = await new Promise<string>((resolve, reject) => {
-    let out = "";
-    child.stdout.on("data", (d) => {
-      out += d;
-      const m = /port (\d+)/.exec(out);
-      if (m) resolve(m[1]);
-    });
-    child.once("exit", () => reject(new Error(`child exited before listening: ${stderr}`)));
-  });
-  try {
-    const answered = await fetch(`http://127.0.0.1:${port}/commit`, { method: "POST" }).then(
-      (r) => r.status,
-      () => "no answer",
-    );
-    assert.equal(answered, "no answer", "the held 201 never went out");
-    assert.equal(await exited, 1, stderr);
-    assert.match(stderr, /FATAL store write failed \(EIO\)/);
-  } finally {
-    child.kill();
-    rmSync(dir, { recursive: true, force: true });
-  }
-  console.log("ok - JSON: a file write that fails exits 1 with nothing answered");
 }
 
 // ── Partner and chain I/O refuse inside a transaction ─────────────────────

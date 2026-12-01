@@ -21,8 +21,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import express from "express";
 import { forEachSeq } from "../services/api/src/seq.js";
 
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-role-table-")), "db.json");
-
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { ROLE_PERMISSIONS, roleCan } = await import("../services/api/src/domain/roles.js");
 const { canQueueSafeOp, signerRefusal } = await import("../services/api/src/domain/safe-op-queue.js");

@@ -21,8 +21,8 @@ import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const dataDir = mkdtempSync(path.join(tmpdir(), "zold-operator-"));
-process.env.TRANSF_DB_PATH = path.join(dataDir, "db.json");
+// The API's data directory (_test-env.ts), where the enrolment file goes.
+const dataDir = process.env.TRANSF_DATA_DIR!;
 // Set, to show the variable opens nothing.
 const OLD_TOKEN = "operator-token-for-operator-auth-test-0123";
 process.env.KYC_OPERATOR_TOKEN = OLD_TOKEN;
@@ -64,8 +64,6 @@ const thirdJwt = await accessJwt({ email: "third@example.com" });
 
 const express = (await import("express")).default;
 const { initStore, store } = await import("../services/api/src/store.js");
-// The live rows, for arranging state no store method writes (store/db.ts).
-const dbm = await import("../services/api/src/store/db.js");
 const { createOperatorGate } = await import("../services/api/src/operators/gate.js");
 const { createOperatorAuthRouter } = await import("../services/api/src/routes/operator-auth.js");
 const { createAdminRouter } = await import("../services/api/src/routes/admin.js");
@@ -256,7 +254,7 @@ await check("npm run operator:enrol writes a single-use enrolment next to the st
   const dir = mkdtempSync(path.join(tmpdir(), "zold-enrol-cli-"));
   const cli = (args: string[], env: Record<string, string>, input = "") =>
     spawnSync(process.execPath, ["--import", "tsx", "services/api/src/operators/enrol-cli.ts", ...args], {
-      cwd: ROOT, encoding: "utf8", input, env: { ...process.env, OPERATOR_ENROL_NAME: "", OPERATOR_ENROL_EMAIL: "", TRANSF_DB_PATH: path.join(dir, "db.json"), ...env },
+      cwd: ROOT, encoding: "utf8", input, env: { ...process.env, OPERATOR_ENROL_NAME: "", OPERATOR_ENROL_EMAIL: "", TRANSF_DATA_DIR: dir, ...env },
     });
   // The name and email never ride on argv (shell history): flags are refused.
   const flags = cli(["--name", "Owner", "--email", OWNER], {});
@@ -496,15 +494,26 @@ await check("a session ends when idle for thirty minutes, after eight hours, or 
     const c = await req("POST", "/api/admin/auth/login/challenge", {});
     return (await req("POST", "/api/admin/auth/login", await kit.passkey.assert(c.body.challenge, ADMIN, "admin.test"))).body.sessionToken as string;
   };
+  // Idle and expiry by moving the clock the session check reads (Date.now);
+  // revocation through the store, as sign-out does.
+  const realNow = Date.now;
+  const later = (ms: number) => async () => { Date.now = () => realNow() + ms; };
   for (const [why, change] of [
-    ["idle", (x: any) => { x.lastUsedAt = new Date(Date.now() - 31 * 60_000).toISOString(); }],
-    ["past eight hours", (x: any) => { x.expiresAt = new Date(Date.now() - 1000).toISOString(); }],
-    ["revoked", (x: any) => { x.revokedAt = new Date().toISOString(); }],
+    ["idle", later(31 * 60_000)],
+    ["past eight hours", later(8 * 60 * 60_000 + 1000)],
+    ["revoked", async (token: string) => { await store.revokeOperatorSession((await store.findOperatorSessionByTokenHash(tokenHash(token)))!.id); }],
   ] as const) {
     const token = await signIn();
     assert.equal((await req("GET", "/api/admin/users", undefined, { authorization: `Bearer ${token}` })).status, 200, why);
-    change(dbm.db.operatorSessions.find((x) => x.tokenHash === tokenHash(token)));
-    assert.equal((await req("GET", "/api/admin/users", undefined, { authorization: `Bearer ${token}` })).status, 401, why);
+    await change(token);
+    try {
+      // A fresh Access token at the moved clock: only the session is old.
+      const r = await req("GET", "/api/admin/users", undefined, { authorization: `Bearer ${token}`, "cf-access-jwt-assertion": await accessJwt() });
+      assert.equal(r.status, 401, why);
+      assert.match(JSON.stringify(r.body), /operator session expired/, why);
+    } finally {
+      Date.now = realNow;
+    }
   }
 });
 await check("a new enrolment for an operator's email adds a passkey to that operator; a disabled operator enrols nothing", async () => {

@@ -113,7 +113,6 @@ const rpc = createServer((req, res) => {
 rpc.listen(0, "127.0.0.1");
 await new Promise<void>((r) => rpc.once("listening", () => r()));
 process.env.TRANSF_RPC_URL = `http://127.0.0.1:${(rpc.address() as any).port}`;
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-convert-race-")), "db.json");
 process.env.TRANSF_RATES_FIXED ??= JSON.stringify({ USD: 1.1379, KES: 147.53, INR: 109.87 });
 process.env.ALLOW_FIXED_RATES = "1";
 

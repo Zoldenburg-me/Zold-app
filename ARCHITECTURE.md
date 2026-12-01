@@ -1,7 +1,7 @@
 # Zold — Architecture
 
-zoldhq.com runs Base Sepolia (84532) with Monerium's sandbox; app.zoldhq.com
-runs Base mainnet (8453) for the owner only. What has and has not run against
+app.zoldhq.com, the one deployment, runs Base mainnet (8453) for the owner
+only. What has and has not run against
 real money is in [docs/status.md](docs/status.md).
 
 ## 1. Accounts and custody
@@ -165,7 +165,7 @@ decide who is calling.
 | `services/api/src/capabilities.ts` | what `/api/health` tells the UI it may offer |
 | `services/api/src/domain/` | plans, roles, drafts, invoices, invoicing, jurisdictions, ledger, chart of accounts |
 | `services/api/src/liquidity/` | one file per FX venue, behind `liquidity.ts` |
-| `services/api/src/store/` | row shapes (`types.ts`) and the JSON file db with migrations (`db.ts`); `store.ts` holds the methods and is the only code that touches the db |
+| `services/api/src/store/` | row shapes (`types.ts`), collections (`collections.ts`), and the Postgres/PGlite backend (`pg/`); `store.ts` holds the methods and is the only code that touches the db |
 | `services/api/src/wallet/` | Safe deployment plan, signing, user operations |
 | `services/api/src/adapters/` | Monerium, Gnosis Pay, MoneyGram, crypto deposits, Candide forwarder |
 | `services/api/src/stellar/`, `bridge/` | cash rail (closed) |

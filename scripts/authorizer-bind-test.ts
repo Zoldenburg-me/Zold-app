@@ -17,8 +17,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { AddressInfo } from "node:net";
 
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "authorizer-bind-")), "db.json");
-
 const express = (await import("express")).default;
 const { store } = await import("../services/api/src/store.js");
 const { createTransferRouter } = await import("../services/api/src/routes/transfers.js");

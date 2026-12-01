@@ -25,7 +25,6 @@ import { freePort } from "./_free-port.js";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
-import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -390,8 +389,8 @@ try {
   );
 
   console.log("2/3 API with NO app secret — only a user's own keys can reach the stub…");
-  rmSync(process.env.TRANSF_DB_PATH!, { force: true });
-  bg(process.execPath, [bin("tsx"), "services/api/src/server.ts"], {
+  // In this process, so the suite reads the API's own store (PGlite in memory).
+  Object.assign(process.env, {
     TRANSF_API_PORT: String(API_PORT),
     TRANSF_RPC_URL: RPC_URL,
     PORT: String(API_PORT),
@@ -418,6 +417,16 @@ try {
     KYC_AUTO_APPROVE: "0",
     MG_ANCHOR_DOMAIN: "",
   });
+  // The API runs in this process: what it prints is this process's output.
+  for (const out of [process.stdout, process.stderr]) {
+    const write = out.write.bind(out) as (...a: unknown[]) => boolean;
+    out.write = ((chunk: unknown, ...rest: unknown[]) => {
+      serverLog += typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString("utf8");
+      return write(chunk, ...rest);
+    }) as typeof out.write;
+  }
+  await import("../services/api/src/server.js");
+  const { storedText } = await import("./_stored-text.js");
   for (const s = Date.now(); Date.now() - s < 30_000; ) {
     try { if ((await fetch(`${API}/api/health`)).ok) break; } catch {}
     await new Promise((r) => setTimeout(r, 300));
@@ -452,7 +461,7 @@ try {
     assert.match(r.data.error, /rejected these credentials/);
     const me = await call(`/api/users/${userId}`);
     assert.equal(me.data.monerium, undefined, "a refused credential must leave no connection behind");
-    const db = readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
+    const db = await storedText();
     assert.ok(!db.includes("clientSecretEnc"), "a refused secret must not be written, even encrypted");
   });
 
@@ -466,7 +475,7 @@ try {
       assert.match(r.data.error, /choose Personal/);
       const me = await call(`/api/users/${userId}`);
       assert.equal(me.data.monerium, undefined, "a refused connect must leave no connection behind");
-      assert.ok(!readFileSync(process.env.TRANSF_DB_PATH!, "utf8").includes("clientSecretEnc"), "a refused secret must not be written");
+      assert.ok(!(await storedText()).includes("clientSecretEnc"), "a refused secret must not be written");
     } finally {
       seen.profilesShown = "both";
     }
@@ -486,9 +495,9 @@ try {
     assert.ok(seen.tokenGrants.some((g) => g.clientId === USER_CLIENT_ID && g.secretOk && g.grant === "client_credentials"));
   });
 
-  await t("the secret is encrypted at rest — plaintext never touches db.json", async () => {
-    const db = readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
-    assert.ok(!db.includes(USER_SECRET), "client secret found in plaintext in db.json");
+  await t("the secret is encrypted at rest — plaintext never touches the database", async () => {
+    const db = await storedText();
+    assert.ok(!db.includes(USER_SECRET), "client secret found in plaintext in the database");
     const stored = JSON.parse(db).users.find((u: any) => u.id === userId).monerium.apiKeys.clientSecretEnc;
     assert.match(stored, /^v2\.t1\./, "the secret is written as v2 under the active key, bound to the user row");
   });
@@ -824,7 +833,7 @@ try {
     assert.equal(r.data.monerium, undefined);
     assert.equal(r.data.iban, EXISTING_IBAN, "the IBAN Monerium attributes to the Safe still exists and stays recorded");
     assert.match(r.data.funding.detail ?? "", /keys removed/);
-    const db = readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
+    const db = await storedText();
     assert.ok(!db.includes("clientSecretEnc"), "encrypted secret should be dropped on removal");
     const again = await call(`/api/users/${userId}/monerium/api-keys`, undefined, "DELETE");
     assert.equal(again.status, 409, "removing twice is a mistake worth naming");
@@ -873,7 +882,7 @@ try {
       assert.equal(inResponse, -1, `response ${inResponse} carried a pasted secret`);
       assert.ok(!serverLog.includes(secret), "the API printed a pasted secret");
     }
-    const db = readFileSync(process.env.TRANSF_DB_PATH!, "utf8");
+    const db = await storedText();
     assert.ok(!db.includes(USER_SECRET) && !db.includes("usr_secret_definitely_wrong"), "a pasted secret is in the store or its audit log");
   });
 
@@ -887,3 +896,5 @@ try {
   for (const c of children) c.kill();
   stub.close();
 }
+// The API listens in this process.
+process.exit();

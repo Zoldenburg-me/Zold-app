@@ -279,9 +279,8 @@ export interface User {
     createdAt: string;
     updatedAt: string;
   };
-  /** Pre-`paymentPage` fields. Kept only so existing local db.json files can
-   *  migrate lazily the next time the handle is saved. New code reads
-   *  paymentPage instead. */
+  /** Pre-`paymentPage` fields, on rows written before it; they move into it
+   *  the next time the handle is saved. New code reads paymentPage. */
   handle?: string;
   payDisplayName?: string;
   autoConvert?: boolean;
@@ -811,7 +810,7 @@ export interface Transfer {
    *  transfer cannot leave CREATED until a matching signature arrives. */
   auth?: {
     to: `0x${string}`;
-    amountWei: string; // bigint as decimal string (JSON store)
+    amountWei: string; // bigint as decimal string (JSON has no bigint)
     /** keccak256 commitment to the payout destination (rail + IBAN or phone),
      *  signed by the device so the recipient cannot be swapped after signing. */
     destination: `0x${string}`;

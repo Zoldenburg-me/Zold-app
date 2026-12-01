@@ -13,8 +13,6 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { ErrorRequestHandler } from "express";
-
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 const express = (await import("express")).default;
 const { initStore } = await import("../services/api/src/store.js");
 const { knownError } = await import("../services/api/src/http/known-errors.js");
@@ -163,7 +161,5 @@ await check("an approval that does not verify is a 401, not the bundler's 500", 
   assert.equal(r.code, 401);
   assert.equal(r.body.code, "BAD_ASSERTION");
 });
-
-rmSync(process.env.TRANSF_DB_PATH!, { force: true });
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log("\ninput errors: all checks passed");

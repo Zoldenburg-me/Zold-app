@@ -17,8 +17,6 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-wallet-sync-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 // Config refuses hardhat's public key on a remote RPC; nothing here dials it.
 process.env.TRANSF_RPC_URL = "http://127.0.0.1:8545";
@@ -700,15 +698,15 @@ const loopOpts = { value: fixedValue, lists: listedAll, now: () => NOW };
 const { initStore: reloadStore } = await import("../services/api/src/store.js");
 type SyncModule = typeof import("../services/api/src/wallet-sync/sync.js");
 let restarts = 0;
-/** A restart: the store re-read from its file, and a fresh copy of the sync
- *  module (no reader, token or list state carried over). */
+/** A restart: the store opened again, and a fresh copy of the sync module
+ *  (no reader, token or list state carried over). */
 const restart = async (): Promise<SyncModule> => {
   await reloadStore();
   return import(`../services/api/src/wallet-sync/sync.js?restart=${++restarts}`);
 };
 const current = async (id: string) => (await store.findImportedWallet(id))!;
 
-await check("a crash after a window's rows are written and before its cursor is: the restart books nothing twice and skips nothing", async () => {
+await check("a crash between a window's rows and its cursor: the restart books nothing twice and skips nothing", async () => {
   const w = await freshWallet({ sync: { status: "pending", cursor: "0" } });
   const logs = [5n, 150n, 250n].map((b, i) => transfer({ blockNumber: b, txHash: H(0x901 + i), logIndex: 0 }));
   const realUpdate = store.updateImportedWallet;
@@ -724,11 +722,12 @@ await check("a crash after a window's rows are written and before its cursor is:
   }
   assert.ok(crashed);
   const sync = await restart();
-  // What the file holds: the first window's row, the cursor before it.
-  assert.deepEqual((await rowsOf(w.id)).map((e) => e.txHash), [H(0x901)]);
+  // The window's rows and its cursor are one transaction: the crash rolled
+  // back both, so the store holds neither.
+  assert.deepEqual((await rowsOf(w.id)).map((e) => e.txHash), []);
   assert.equal((await current(w.id)).sync.cursor, "0");
   const r = await sync.syncWallet((await current(w.id)), fakeReader({ head: 1000n, logs }), loopOpts);
-  assert.equal(r.added, 2, "the re-read window adds only what it lacked");
+  assert.equal(r.added, 3, "the re-read window books every row once");
   assert.deepEqual((await rowsOf(w.id)).map((e) => e.txHash).sort(), logs.map((l) => l.txHash).sort());
   assert.equal((await current(w.id)).sync.cursor, "300");
   assert.equal((await current(w.id)).sync.status, "syncing");

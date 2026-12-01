@@ -118,7 +118,7 @@ answers `RAIL_CLOSED` and the app hides the corridor.
   (no ERC-4337 bundler), so sends refuse there by design.
 - No user Safe owner keys are stored server-side: every debit is signed by
   the user's passkey at send time.
-- Fresh `npm run dev` resets the local chain + demo users (`data/db.dev.json`).
+- Fresh `npm run dev` resets the local chain + demo users (PGlite in memory).
 
 ## Liquidity venues
 

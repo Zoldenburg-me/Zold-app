@@ -62,15 +62,6 @@ Object.assign(process.env, {
   PARTNER_HTTP_TIMEOUT_MS: "300",
 });
 
-// The database lives in a directory this run created, whatever
-// TRANSF_DB_PATH was on entry: the cleanup removes only that directory, so an
-// exported path to a working database is never touched. Set before the deploy
-// child and before any store import.
-const inheritedDb = process.env.TRANSF_DB_PATH;
-const inheritedDbBefore = inheritedDb && existsSync(inheritedDb) ? readFileSync(inheritedDb) : undefined;
-const DB_DIR = mkdtempSync(path.join(os.tmpdir(), "zold-bridge-harness-"));
-process.env.TRANSF_DB_PATH = path.join(DB_DIR, "db.json");
-
 let passed = 0;
 const ok = (label: string) => {
   passed++;
@@ -348,7 +339,7 @@ try {
   const orch = await import("../services/api/src/orchestrator.js");
   const { liquidityProvider } = await import("../services/api/src/liquidity.js");
   const { abis, addrs, deployerWallet, eur, orchestratorAddress, publicClient, usd, writeAndWait } = chain;
-  const dbm = await import("../services/api/src/store/db.js");
+  const { atTime } = await import("./_at-time.js");
   await initStore();
 
   const mint = (token: `0x${string}`, to: `0x${string}`, amount: bigint) =>
@@ -461,8 +452,7 @@ try {
     const execution: any = kind === "batch" ? { batch: { recipient: over.recipient ?? DEPOSIT, mode: "live" } } : {};
     await orch.executeTransfer((await store.findTransfer(id))!, user, auth, execution);
     // Two sweeps, as a restart would run them: neither may refund or resend.
-    dbm.db.transfers.find((x) => x.id === id)!.updatedAt = new Date(Date.now() - 11 * 60_000).toISOString();
-    dbm.persist();
+    await atTime(new Date(Date.now() - 11 * 60_000).toISOString(), () => store.updateTransfer(id, {}));
     await orch.sweepStrandedTransfers();
     await orch.sweepStrandedTransfers();
     const end = (await store.findTransfer(id))!;
@@ -652,11 +642,8 @@ try {
   async function row(label: string, state: string, txs: { step: string; hash: string }[], extra: Record<string, any>, expect: { state: string; refund: boolean }) {
     const { id, user } = await seed(extra.safeSwap ? "batch" : "plain");
     const old = new Date(Date.now() - 11 * 60_000).toISOString();
-    await store.updateTransfer(id, { state: state as any, txs, ...extra });
-    const t = dbm.db.transfers.find((x) => x.id === id)!;
-    t.updatedAt = old;
-    if (t.auth) t.auth.authorizedAt = old;
-    dbm.persist();
+    const auth = (await store.findTransfer(id))!.auth;
+    await atTime(old, () => store.updateTransfer(id, { state: state as any, txs, ...extra, ...(auth ? { auth: { ...auth, authorizedAt: old } } : {}) }));
     const safeBefore = await balance(addrs().eure, user.address);
     bridgeCalls.length = 0;
     await orch.sweepStrandedTransfers();
@@ -715,14 +702,5 @@ try {
   console.log(`\nbridge harness: ${passed} checks passed`);
 } finally {
   chainNode.child.kill();
-  rmSync(DB_DIR, { recursive: true, force: true });
-}
-if (inheritedDb) {
-  // Compared as digests: a failing compare of the bytes themselves would
-  // print the operator's database into the test output.
-  const digest = (b?: Buffer) => (b ? createHash("sha256").update(b).digest("hex") : "absent");
-  const after = existsSync(inheritedDb) ? readFileSync(inheritedDb) : undefined;
-  assert.ok(digest(after) === digest(inheritedDbBefore), `the run touched ${inheritedDb}`);
-  console.log(`   ok  TRANSF_DB_PATH on entry (${inheritedDb}) is untouched`);
 }
 process.exit(0);

@@ -17,8 +17,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
-
-process.env.TRANSF_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "zold-org-ceiling-")), "db.json");
 process.env.TRANSF_CHAIN_ID = "31337";
 // Config refuses hardhat's public key on a remote RPC; nothing here dials it.
 process.env.TRANSF_RPC_URL = "http://127.0.0.1:8545";

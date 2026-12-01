@@ -105,7 +105,7 @@ Say this plainly rather than letting the surface imply otherwise:
 - **`npm run monerium:minimise` has not run on zoldhq.com or app.zoldhq.com.**
   Until it does, rows connected before the filter still hold the login's other
   profiles, IBANs and linked addresses (the API and the admin dashboard already
-  show only the Safe's). Tested on the JSON store and PGlite only. Take a
+  show only the Safe's). Tested on PGlite only. Take a
   backup first: what it removes is kept nowhere.
 - **Moving an existing Monerium IBAN** (`POST /users/:id/monerium/move-iban`,
   `PATCH /ibans/{iban}`) has run only against the fake Monerium in the
@@ -387,17 +387,13 @@ Say this plainly rather than letting the surface imply otherwise:
 - **PWA install on iOS is untested**: a home-screen web app may get storage
   separate from Safari, and the device key lives in localStorage — onboarding in
   Safari then installing could strand an account.
-- **Mainnet runs the Postgres store; no testnet runs.**
-  app.zoldhq.com runs on the Oracle host on Postgres 17
-  (`STORE_BACKEND=postgres`, `docs/oracle-host.md`), imported from its
-  db.json: the pre-import report on that file found nothing blocking, and
-  every collection's count and hash matched on import. The smoke after the
-  import moved no money. zoldhq.com is the static website and has no store.
-  The schema has no
-  foreign keys. `pg-export` (the rollback) has run only on fixtures and in
-  `check:pg`. Mainnet's cluster has a full backup in both repositories (OCI
-  Frankfurt and Cloudflare R2) and daily dumps; each alert has fired once and
-  the one-repository-down test has run; no restore drill has.
+- **app.zoldhq.com runs on Postgres 17 on the Oracle host**
+  (`docs/oracle-host.md`); its data was imported with every collection's
+  count and hash matching, and the smoke after moved no money. zoldhq.com is the static website and has no store. The schema
+  has no foreign keys. Rollback is a point-in-time restore, which has not
+  run: the cluster has a full backup in both repositories (OCI Frankfurt and
+  Cloudflare R2) and daily dumps; each alert has fired once and the
+  one-repository-down test has run; no restore drill has.
 - Timeout values everywhere were chosen, not measured.
 
 **PARKED, and it gates one customer**: merchant-book privacy. One Safe per

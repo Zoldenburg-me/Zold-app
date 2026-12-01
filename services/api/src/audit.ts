@@ -11,9 +11,8 @@
  *
  * There is no update or delete method, and there must not be one.
  *
- * Storage is the same JSON store as everything else: fine for a demo or a
- * small deployment, not a tamper-evident ledger. A real deployment ships these
- * to an append-only sink.
+ * Storage is the store's `audit` table, as everything else: not a
+ * tamper-evident ledger. A real deployment ships these to an append-only sink.
  */
 import { createHash, randomUUID } from "node:crypto";
 
