@@ -910,7 +910,11 @@ export function strandedAction(t: Transfer, now: number, busy: (id: string) => b
 export async function sweepStrandedTransfers(): Promise<number> {
   const busy = (id: string) => executing.has(id) || compensating.has(id);
   let n = 0;
-  for (const t of [...await store.list("transfers")]) {
+  for (const listed of [...await store.list("transfers")]) {
+    // Decided on the row as it is now: an execution may finish while earlier
+    // rows are compensated, and the listed copy would undo its outcome.
+    const t = await store.findTransfer(listed.id);
+    if (!t) continue;
     try {
       const action = strandedAction(t, Date.now(), busy);
       if (action === "compensate") {

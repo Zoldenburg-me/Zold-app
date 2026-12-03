@@ -507,10 +507,15 @@ try {
   const waitingFor = async (userId: string) =>
     (await store.recoveryRequestsForUser(userId)).filter((r) => r.mode === "turnkey" && ["PASSKEY_PENDING", "REVIEW_PENDING"].includes(r.status));
 
-  await check("at most five requests wait per account; a new start expires the oldest one without a passkey", async () => {
+  await check("at most five requests wait per account; a new start expires the oldest one without a passkey, once past its ceremony", async () => {
     for (const r of (await waitingFor("u_none"))) await store.updateRecoveryRequest(r.id, { status: "EXPIRED" });
     const ids: string[] = [];
-    for (let i = 0; i < 6; i++) ids.push((await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" })).body.id);
+    for (let i = 0; i < 5; i++) ids.push((await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" })).body.id);
+    const flood = await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" });
+    assert.equal(flood.status, 429, "every request is mid-ceremony: none is evicted");
+    assert.equal((await store.findRecoveryRequest(ids[0]))!.status, "PASSKEY_PENDING", "the owner registering a passkey is not pushed out");
+    await store.updateRecoveryRequest(ids[0], { requestedAt: new Date(Date.now() - 6 * 60_000).toISOString() });
+    ids.push((await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" })).body.id);
     assert.equal((await waitingFor("u_none")).length, 5);
     assert.equal((await store.findRecoveryRequest(ids[0]))!.status, "EXPIRED");
   });
@@ -528,7 +533,7 @@ try {
     const strangers = (await Promise.all(Array.from({ length: 10 }, () => call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" })))).map((r) => r.body);
     assert.equal((await store.findRecoveryRequest(owner.id))!.status, "REVIEW_PENDING", "the owner's request survives");
     assert.equal((await waitingFor("u_none")).length, 5);
-    const live = await filterSeq(strangers, async (b) => (await store.findRecoveryRequest(b.id))!.status === "PASSKEY_PENDING");
+    const live = await filterSeq(strangers, async (b) => Boolean(b.id) && (await store.findRecoveryRequest(b.id))!.status === "PASSKEY_PENDING");
     for (const [i, b] of live.entries()) await register(b, `turnkey-recovery-stranger-${i}`);
     const refused = await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" });
     assert.equal(refused.status, 429, JSON.stringify(refused.body));

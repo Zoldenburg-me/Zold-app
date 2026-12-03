@@ -890,7 +890,15 @@ export function createCandideRecoveryRouter(deps: CandideRecoveryDeps) {
             code: "RECOVERY_IN_PROGRESS",
           });
         }
-        await store.updateRecoveryRequest(open.id, { status: "CANCELED", canceledAt: now.toISOString(), cancelReason: "superseded by a new recovery start" });
+        // Not while its owner is mid-ceremony: a flood of starts would cancel
+        // a real recovery under the person registering their new passkey.
+        if (now.getTime() - Date.parse(open.candide?.ceremonyAt ?? open.requestedAt) < CEREMONY_TTL_MS) {
+          return res.status(409).json({
+            error: "a recovery for this account was just started — continue it in the browser that started it, or try again in a few minutes",
+            code: "RECOVERY_IN_PROGRESS",
+          });
+        }
+        await store.updateRecoveryRequestFrom(open.id, ["PASSKEY_PENDING"], { status: "CANCELED", canceledAt: now.toISOString(), cancelReason: "superseded by a new recovery start" });
         open = undefined;
       }
       const grace = recoveryGracePeriodSeconds(c.moduleAddress) ?? 0;
@@ -918,6 +926,8 @@ export function createCandideRecoveryRouter(deps: CandideRecoveryDeps) {
         gracePeriodSeconds: grace,
       };
       if (request.status === "PASSKEY_PENDING") {
+        // A resume starts a new ceremony: it is not superseded mid-way.
+        if (open) await store.updateRecoveryRequest(request.id, { candide: { ...request.candide!, ceremonyAt: now.toISOString() } });
         out.registerChallenge = issueChallenge("register", `recovery:${request.id}`);
         out.rpId = SECURITY.rpId;
         out.submitTo = `/api/recovery/candide/${request.id}/passkey`;

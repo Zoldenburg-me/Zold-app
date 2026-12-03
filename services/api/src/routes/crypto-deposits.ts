@@ -465,7 +465,9 @@ export function createCryptoDepositRouter(deps: CryptoDepositDeps) {
       if (!enabled) {
         for (const d of (await store.list("cryptoDeposits"))) {
           if (d.userId === user.id && d.holding === "awaiting_approval") {
-            await store.updateCryptoDeposit(d.id, { holding: "held", reason: undefined });
+            // Re-checked on the locked row: a conversion that finished since the
+            // list must not be moved back to held and offered again.
+            await store.patchCryptoDeposit(d.id, (r) => (r.holding === "awaiting_approval" ? { holding: "held", reason: undefined } : null));
           }
         }
       }

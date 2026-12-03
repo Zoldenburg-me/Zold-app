@@ -34,6 +34,7 @@ import { orgEntity } from "../domain/org-entity.js";
 import { companyEurAccount } from "../domain/org-monerium-iban.js";
 import type { Organisation } from "../domain/types.js";
 import { companyMoneriumClient, recheckCompanyIbans, type CompanyMonerium } from "../routes/business/org-monerium-iban.js";
+import { reconcilePendingPayouts } from "../routes/business/org-monerium-payouts.js";
 
 /**
  * The bank facts of a processed issue order on our chain, for the statement
@@ -937,6 +938,8 @@ export function startDepositPoller() {
         else if (u.funding?.status === "active" && u.iban) await verifyIbanBinding(u);
       }
       await recheckCompanyIbans();
+      // A company payout moves on without anyone opening its list.
+      for (const { org } of (await companiesWithOwnKeys())) await reconcilePendingPayouts(org);
     } catch (err: any) {
       console.error(`monerium poll failed: ${moneriumFailureReason(err)}`);
     } finally {

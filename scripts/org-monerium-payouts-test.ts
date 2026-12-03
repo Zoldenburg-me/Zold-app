@@ -161,7 +161,10 @@ const client = {
     if (mon.orderError) throw mon.orderError;
     const order = mon.orders[id];
     if (!order) throw new MoneriumApiError("Monerium answered 500", 500);
-    return order;
+    // Monerium answers with the order as placed: echo the signed payout's fields.
+    const p = (await store.findAccount("acc_co"))?.moneriumPayouts?.find((r) => r.orderId === id);
+    const placed = p ? { id, kind: "redeem", currency: "eur", amount: p.amountEur.toFixed(2), address: p.safeAddress, counterpart: { identifier: { iban: p.recipientIban } }, chain: MONERIUM.chain, memo: p.memo } : {};
+    return { ...placed, ...order };
   },
 };
 const io = {
@@ -472,6 +475,25 @@ try {
     assert.equal(b.state, "pending", "not read: stays pending, never claimed sent");
     assert.equal((await call("GET", "/org_co/monerium/payouts", "u_pia")).status, 403, "a payer cannot read them");
     assert.ok(!r.text.includes(IBAN), "the company IBAN is not re-displayed");
+  });
+
+  await check("a rejected answer for another order is unknown, never failed; the poller settles without a list", async () => {
+    await reset();
+    mon.placeAnswer = { id: "ord_m", meta: { state: "pending" } };
+    assert.equal((await pay({ amountEur: 30 })).status, 200);
+    mon.orders = { ord_m: { id: "ord_m", amount: "31.00", meta: { state: "rejected" } } };
+    await call("GET", "/org_co/monerium/payouts", "u_adam");
+    let p = (await payouts())[0];
+    assert.equal(p.state, "unknown", "a mismatched answer keeps the hold: no second payment invited");
+    assert.match(p.error!, /amount/);
+    await reset();
+    mon.placeAnswer = { id: "ord_t", meta: { state: "pending" } };
+    assert.equal((await pay({ amountEur: 30 })).status, 200);
+    mon.orders = { ord_t: { id: "ord_t", meta: { state: "processed" } } };
+    const { reconcilePendingPayouts } = await import("../services/api/src/routes/business/org-monerium-payouts.js");
+    await reconcilePendingPayouts((await store.findOrganisation("org_co"))!, io as any);
+    p = (await payouts())[0];
+    assert.equal(p.state, "sent", "the poller path moves it with no one opening the list");
   });
 
   await check("payout history stays on the EUR account after the keys are removed", async () => {

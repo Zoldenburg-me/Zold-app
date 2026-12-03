@@ -31,7 +31,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { usdLabel, usdToken } from "../usd-token.js";
-import { CHAIN_ID, CRYPTO_IN } from "../config.js";
+import { CHAIN_ID, CRYPTO_IN, IS_LOCAL_CHAIN } from "../config.js";
 import { store, type CryptoDeposit, type User } from "../store.js";
 import { describeCause } from "../http/log-cause.js";
 import { abis, addrs, eur, usd, publicClient } from "../chain.js";
@@ -387,7 +387,13 @@ export async function companyConversionInFlight(
       // step names its output logs, or the row is left for review, a revert
       // included. Either way the scan goes on.
       const pending = d.txs.some((t) => t.step === "safe.swap(usdc->eure).unconfirmed");
-      if (d.holding === "unconfirmed" && pending && intent.txHash.toLowerCase() === tx) return true;
+      if (d.holding === "unconfirmed" && pending && intent.txHash.toLowerCase() === tx) {
+        // Bounded as the relay below: a bundler that never answers for this op
+        // must not stop every account's deposits. Past it the settle refuses
+        // an output booked as money in, for review.
+        const op = await store.findSafeOp(intent.safeOpId);
+        if (op && now - Date.parse(op.updatedAt) < RELAY_HOLD_MS) return true;
+      }
     } else {
       const op = await store.findSafeOp(intent.safeOpId);
       // Bounded: nothing sweeps a relay cut off by a restart, and a hold that
@@ -941,7 +947,14 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
   const watched = await watchedAddresses();
   if (watched.length === 0) return { found: 0, more: false };
   const cursorKey = SCAN_CURSOR_KEY();
-  const safeHead = head - BigInt(CRYPTO_IN.confirmations);
+  let safeHead = head - BigInt(CRYPTO_IN.confirmations);
+  // A deposit settles invoices and marks shop orders paid: only once Base's
+  // "safe" block covers it (its batch is on L1), so a sequencer reorg cannot
+  // unwind a payment already booked. Hardhat mines final blocks.
+  if (!IS_LOCAL_CHAIN) {
+    const l1Safe = (await publicClient.getBlock({ blockTag: "safe" })).number;
+    if (l1Safe < safeHead) safeHead = l1Safe;
+  }
   if (safeHead < 0n) return { found: 0, more: false };
 
   // A fresh install looks back one bounded window so a just-finished deposit
