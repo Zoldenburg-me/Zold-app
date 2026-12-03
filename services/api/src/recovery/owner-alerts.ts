@@ -22,6 +22,10 @@
 import { sendRecoveryAlert, mailAvailable } from "../adapters/mailer.js";
 import { store } from "../store.js";
 import type { RecoveryRequest } from "../store/types.js";
+import { readRecoveryState, type PasskeySafeDeploymentPlan } from "../wallet/candide.js";
+import { zoldenburgRecoveryEnabled } from "./zoldenburg-guardian.js";
+import { hasZoldenburgGuardian } from "../routes/recovery-zoldenburg.js";
+import { describeCause } from "../http/log-cause.js";
 
 export const OWNER_ALERTS = {
   /** At most one "asked" mail per account in this window. */
@@ -99,6 +103,49 @@ export async function sweepOwnerAlerts(now = new Date(), { mailOn = mailAvailabl
     await mark(r, sentPatch(r, kind, at));
     console.log(`recovery alert: ${r.id} ${kind} sent`);
     sent++;
+  }
+  return sent;
+}
+
+const OPEN_OR_DONE = ["PASSKEY_PENDING", "OTP_PENDING", "KYC_PENDING", "REVIEW_PENDING", "RELAYING", "GRACE_PERIOD", "FINALIZED"];
+const sameOwners = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((x) => b.some((y) => y.toLowerCase() === x.toLowerCase()));
+
+/**
+ * A recovery on chain that no request stands for: Zoldenburg's guardian
+ * signed outside Zold (Safe Cover with no request, a lost guardian device).
+ * `sweepOwnerAlerts` mails only for requests, so this mails the owner once
+ * per pending recovery, keyed by its `executeAfter`. A failed send is
+ * retried next sweep. Returns how many mails went out.
+ *
+ * shortcut: one module read per account with Zoldenburg as guardian per
+ * sweep, fine for tens of accounts; past that, read the module's
+ * RecoveryExecuted logs since the last block seen instead.
+ */
+export async function sweepUntrackedRecoveries(
+  now = new Date(),
+  { mailOn = mailAvailable(), readState = readRecoveryState }: { mailOn?: boolean; readState?: typeof readRecoveryState } = {},
+): Promise<number> {
+  if (!mailOn || !zoldenburgRecoveryEnabled()) return 0;
+  let sent = 0;
+  for (const user of await store.list("users")) {
+    if (user.passkeySafe?.status !== "active" || !hasZoldenburgGuardian(user)) continue;
+    try {
+      const { pending } = await readState(user.passkeySafe as PasskeySafeDeploymentPlan);
+      if (!pending || user.untrackedRecoveryAlert?.executeAfter === pending.executeAfter) continue;
+      const tracked = (await store.recoveryRequestsForUser(user.id)).some((r) => {
+        const owners = r.zoldenburg?.newOwners ?? r.candide?.newOwners ?? r.turnkey?.newOwners;
+        return OPEN_OR_DONE.includes(r.status) && !!owners && sameOwners(owners, pending.newOwners);
+      });
+      if (tracked) continue;
+      // Logs carry the account id, never the address.
+      console.error(`RECOVERY: a recovery is pending on chain for ${user.id} with no request behind it`);
+      if (user.email) await sendRecoveryAlert(user.email, "executed", now, new Date(pending.executeAfter * 1000));
+      await store.updateUser(user.id, { untrackedRecoveryAlert: { executeAfter: pending.executeAfter, sentAt: now.toISOString() } });
+      if (user.email) sent++;
+    } catch (err: any) {
+      console.error(`recovery alert: untracked check for ${user.id} failed: ${err?.code ?? describeCause(err)}`);
+    }
   }
   return sent;
 }

@@ -131,6 +131,7 @@ function renderRecoveryDetail(root, id, message) {
           ${fact(grace ? 'Finalizable after' : 'Expires', grace ? fmtWhen(z.finalizeAfter) : fmtWhen(r.expiresAt))}
           ${z.executeTxHash ? fact('Execute tx', chip(z.executeTxHash), true) : ''}
           ${z.finalizeTxHash ? fact('Finalize tx', chip(z.finalizeTxHash), true) : ''}
+          ${r.signedOutsideConsole ? fact('Signed', 'outside this console (Safe Cover or by hand): its checks were not enforced') : ''}
           ${r.reviewedBy ? fact('Reviewed by', r.reviewedBy) : ''}
           ${r.reviewReason ? fact('Review note', r.reviewReason) : ''}
           ${r.cancelReason ? fact('Cancel reason', r.cancelReason) : ''}
@@ -210,20 +211,35 @@ function rvMessage(text, ok) {
    holds it as a QR hardware account; eth_signTypedData_v4 shows a QR, the
    Shell scans it, clear-signs the EIP-712 fields on its own screen, and its
    answer QR is scanned back. The API checks the signer and the digest; this
-   only asks. */
-async function walletSign(guardianAddress, typedData) {
+   only asks. A Safe guardian is signed for by any one of its owners, so the
+   wallet may offer any of `req.signers`. */
+async function walletSign(req) {
   if (!window.ethereum) throw new Error('No browser wallet found. Add the Keycard Shell to MetaMask or Rabby as a QR hardware wallet, then reload.');
+  const signers = (req.signers || [req.guardianAddress]).map((x) => x.toLowerCase());
   const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
-  const account = (accounts || []).find((x) => x.toLowerCase() === guardianAddress.toLowerCase());
-  if (!account) throw new Error(`Select the guardian account ${guardianAddress} (the Keycard Shell account) in your wallet — it offered ${(accounts || []).join(', ') || 'none'}.`);
-  return window.ethereum.request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
+  const account = (accounts || []).find((x) => signers.includes(x.toLowerCase()));
+  const want = req.signerKind === 'safe' ? `one of the guardian Safe's owners (${signers.join(', ')})` : `the guardian account ${req.guardianAddress} (the Keycard Shell account)`;
+  if (!account) throw new Error(`Select ${want} in your wallet — it offered ${(accounts || []).join(', ') || 'none'}.`);
+  return window.ethereum.request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(req.typedData)] });
 }
 
 /* What the Shell's screen must show, field by field. Anything else: reject on
    the device. */
-function deviceChecklist(req) {
+function deviceChecklist(req, r) {
   const d = req.typedData.domain, m = req.typedData.message;
   const line = (k, v) => `<li><span class="sub2" style="display:inline">${esc(k)}</span> <span class="mono" translate="no">${esc(v)}</span></li>`;
+  // A Safe guardian's owner signs a SafeMessage: the device shows only the
+  // digest, which the API checked against the module's getRecoveryHash for
+  // the Safe and owners below.
+  if (req.signerKind === 'safe') {
+    return `<div class="note warn"><b>Scan the QR with Keycard Shell and check its screen shows exactly:</b>
+    <ul style="list-style:none;margin-left:0;display:grid;gap:4px">
+      ${line('Type', 'SafeMessage')}
+      ${line('Chain', d.chainId)}
+      ${line('Contract (the guardian Safe)', d.verifyingContract)}
+      ${line('message', m.message)}
+    </ul>That message is the module's recovery digest for Safe <span class="mono">${esc(r?.safeAddress || '')}</span> → owners <span class="mono">${esc((r?.zoldenburg?.newOwners || []).join(', '))}</span>. Approve on the Shell, then scan its answer QR back into the wallet.</div>`;
+  }
   return `<div class="note warn"><b>Scan the QR with Keycard Shell and check its screen shows exactly:</b>
     <ul style="list-style:none;margin-left:0;display:grid;gap:4px">
       ${line('Domain', `${d.name} ${d.version}`)}
@@ -248,9 +264,9 @@ async function guardianCheck(btn) {
   try {
     const c = await api('/api/admin/recoveries/guardian-check/challenge', { method: 'POST', body: '{}' });
     say('Sign the test message on the Keycard Shell. It approves nothing and touches no Safe.', true);
-    const signature = await walletSign(c.guardianAddress, c.typedData);
-    const v = await api('/api/admin/recoveries/guardian-check', { method: 'POST', body: JSON.stringify({ issuedAt: c.typedData.message.issuedAt, signature }) });
-    say(`Guardian wallet works: the signature recovers to ${v.guardianAddress}.`, true);
+    const signature = await walletSign(c);
+    const v = await api('/api/admin/recoveries/guardian-check', { method: 'POST', body: JSON.stringify({ issuedAt: c.issuedAt, signature }) });
+    say(`Guardian wallet works: ${c.signerKind === 'safe' ? 'the guardian Safe accepts the signature as its own' : 'the signature recovers to'} ${v.guardianAddress}.`, true);
   } catch (err) {
     say(err?.message || String(err));
   } finally {
@@ -274,8 +290,8 @@ async function recoveryClick(ev, root, id) {
       if (note().length < 10) return rvMessage('Record how you verified the person first.');
       rvMessage('Preparing the recovery…', true);
       const req = await recoveryAction(id, 'sign-request');
-      document.getElementById('rvMsg').innerHTML = deviceChecklist(req);
-      const signature = await walletSign(req.guardianAddress, req.typedData);
+      document.getElementById('rvMsg').innerHTML = deviceChecklist(req, (S.recoveries.requests || []).find((x) => x.id === id));
+      const signature = await walletSign(req);
       rvMessage('Relaying and waiting for the chain…', true);
       await recoveryAction(id, 'execute', { signature, reviewNote: note() });
       await afterRecoveryAction(root, id, 'Signed and executed. The waiting period has started.');

@@ -91,7 +91,7 @@ export function publicRecoveryRequest(request: RecoveryRequest) {
   }
   if (zoldenburg) {
     // bankCheck holds a code hash; routes/recovery-zoldenburg.ts adds its own view.
-    const { newPasskey, accessHash: _accessHash, bankCheck: _bankCheck, ...rest } = zoldenburg;
+    const { newPasskey, accessHash: _accessHash, bankCheck: _bankCheck, signedOutsideConsole: _outside, ...rest } = zoldenburg;
     out.zoldenburg = { ...rest, newPasskeyRegistered: Boolean(newPasskey) };
   }
   if (turnkey) {
