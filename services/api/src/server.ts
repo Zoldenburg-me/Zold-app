@@ -63,7 +63,7 @@ import { createTurnkeyGuardianRouter } from "./routes/recovery-turnkey.js";
 import { createTurnkeyRecoveryRouter } from "./routes/recovery-turnkey-requests.js";
 import { sweepTurnkeyRecoveries } from "./recovery/turnkey-recovery.js";
 import { turnkeyGuardiansEnabled } from "./wallet/turnkey.js";
-import { sweepOwnerAlerts } from "./recovery/owner-alerts.js";
+import { sweepOwnerAlerts, sweepUntrackedRecoveries } from "./recovery/owner-alerts.js";
 import { sweepMissingVerifiers } from "./recovery/recovered-passkey.js";
 import { mailAvailable } from "./adapters/mailer.js";
 import { zoldenburgRecoveryEnabled } from "./recovery/zoldenburg-guardian.js";
@@ -425,6 +425,14 @@ if (mailAvailable()) {
       .catch((e) => console.error(`recovery alerts failed: ${describeCause(e)}`));
   setTimeout(runOwnerAlerts, 5_000).unref();
   setInterval(runOwnerAlerts, RECOVERY.sweepMs).unref();
+  // A recovery on chain with no request behind it (the guardian signed outside Zold).
+  const untracked = singleFlight("untracked-recoveries", sweepUntrackedRecoveries);
+  const runUntracked = () =>
+    untracked()
+      .then((n) => n && console.log(`recovery alerts: ${n} untracked recover${n === 1 ? "y" : "ies"} mailed`))
+      .catch((e) => console.error(`untracked recovery alerts failed: ${describeCause(e)}`));
+  setTimeout(runUntracked, 10_000).unref();
+  setInterval(runUntracked, RECOVERY.sweepMs).unref();
 }
 // Pay links: expire what is past its date, book our own SEPA payouts that
 // carry a code, retry telling a merchant about a paid checkout.

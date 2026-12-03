@@ -30,7 +30,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import lzString from "lz-string";
-import { decodeFunctionData, getAddress, hashTypedData, parseAbi } from "viem";
+import { concat, decodeFunctionData, encodeAbiParameters, getAddress, hashTypedData, keccak256, parseAbi, parseAbiParameters, recoverAddress, toBytes } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { operatorKit, type OperatorKit } from "./_operator.js";
 
@@ -222,6 +222,54 @@ await t("a signature with v as 0/1 (as QR signers may return) is normalised to 2
   const low = `${good.slice(0, 130)}${(v - 27).toString(16).padStart(2, "0")}`;
   assert.equal(await G.assertGuardianSignature(digest, low, guardian.address), good);
   await assert.rejects(G.assertGuardianSignature(digest, `${good.slice(0, 130)}05`, guardian.address), (e: any) => e.code === "BAD_SIGNATURE");
+});
+
+await t("a Safe guardian: one owner signs the SafeMessage, the Safe's own check decides, the API never trusts the key alone", async () => {
+  const safe = getAddress(`0x${"9a".repeat(20)}`);
+  const owners = [impostor.address, guardian.address];
+  let threshold = 1;
+  // Safe's getMessageHash, written out from its contracts rather than from
+  // the API's typed data, so a wrong SafeMessage shape fails here.
+  const safeMessageHash = (digestIn: `0x${string}`) => {
+    const domain = keccak256(encodeAbiParameters(parseAbiParameters("bytes32, uint256, address"), [
+      keccak256(toBytes("EIP712Domain(uint256 chainId,address verifyingContract)")), BigInt(CHAIN_ID), safe,
+    ]));
+    const struct = keccak256(encodeAbiParameters(parseAbiParameters("bytes32, bytes32"), [keccak256(toBytes("SafeMessage(bytes message)")), keccak256(digestIn)]));
+    return keccak256(concat(["0x1901", domain, struct]));
+  };
+  // The guardian Safe signs on the app's chain, whatever chain `td` names.
+  const { CHAIN_ID } = await import("../services/api/src/config.js");
+  const saved = { guardianSigner: G.zoldenburgChain.guardianSigner, safeAccepts: G.zoldenburgChain.safeAccepts };
+  G.zoldenburgChain.guardianSigner = async (g) => (g === safe ? { kind: "safe", owners, threshold } : { kind: "key" });
+  G.zoldenburgChain.safeAccepts = async (g, d, sig) => {
+    if (g !== safe) return false;
+    const v = parseInt(sig.slice(130), 16);
+    if (v !== 27 && v !== 28) return false; // a Safe reads v 0/1 as a contract or pre-approved signature
+    return owners.includes(await recoverAddress({ hash: safeMessageHash(d), signature: sig }));
+  };
+  try {
+    const req = await G.guardianSigningRequest(safe, digest, G.typedDataForWallet(td));
+    assert.equal(req.signerKind, "safe");
+    assert.deepEqual(req.signers, owners);
+    const { EIP712Domain: _d, ...types } = (req.typedData as any).types;
+    const msg = { ...(req.typedData as any), types };
+    assert.equal(hashTypedData(msg), safeMessageHash(digest), "the typed data handed out is the Safe's own message hash");
+    const good = await guardian.signTypedData(msg);
+    assert.equal(await G.assertGuardianSignature(digest, good, safe), good);
+    // v as 0/1 from a QR signer is normalised before the Safe sees it.
+    const v = parseInt(good.slice(130), 16);
+    assert.equal(await G.assertGuardianSignature(digest, `${good.slice(0, 130)}${(v - 27).toString(16).padStart(2, "0")}`, safe), good);
+    // The bare module digest signed by an owner is not the Safe's signature.
+    await assert.rejects(G.assertGuardianSignature(digest, await guardian.signTypedData(td as any), safe), (e: any) => e.code === "WRONG_SIGNER");
+    // A key that is not an owner.
+    const stranger = privateKeyToAccount(generatePrivateKey());
+    await assert.rejects(G.assertGuardianSignature(digest, await stranger.signTypedData(msg), safe), (e: any) => e.code === "WRONG_SIGNER");
+    // A Safe needing two owners: /admin collects one, so it refuses.
+    threshold = 2;
+    await assert.rejects(G.assertGuardianSignature(digest, good, safe), (e: any) => e.code === "GUARDIAN_THRESHOLD");
+  } finally {
+    Object.assign(G.zoldenburgChain, saved);
+  }
 });
 
 await t("the guardian-check message cannot pass as a recovery approval", () => {

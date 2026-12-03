@@ -60,9 +60,11 @@ process.env.SMTP_PORT = String((smtp.address() as net.AddressInfo).port);
 process.env.SMTP_USER = "u";
 process.env.SMTP_PASS = "p";
 process.env.MAIL_FROM = "Zold <no-reply@zoldhq.com>";
+const GUARDIAN = `0x${"3".repeat(40)}`;
+process.env.CANDIDE_RECOVERY_GUARDIAN_ADDRESS = GUARDIAN;
 
 const { store } = await import("../services/api/src/store.js");
-const { sweepOwnerAlerts, OWNER_ALERTS } = await import("../services/api/src/recovery/owner-alerts.js");
+const { sweepOwnerAlerts, sweepUntrackedRecoveries, OWNER_ALERTS } = await import("../services/api/src/recovery/owner-alerts.js");
 const { publicRecoveryRequest } = await import("../services/api/src/recovery.js");
 
 // Every console line, to prove no address leaks into the log.
@@ -194,6 +196,28 @@ await t("a failed send is retried next sweep, then given up after the limit", as
   await sweepOwnerAlerts(at(42));
   assert.ok((await alerts(id2)).requested);
   assert.match(to(inbox.at(-1)!), /eve@example\.com/);
+});
+
+await t("a recovery on chain with no request behind it: the owner is mailed once, a tracked one is left to its request", async () => {
+  await mkUser("gus", "gus@example.com");
+  await store.updateUser("gus", { passkeySafe: { status: "active", address: `0x${"6".repeat(40)}`, recovery: { status: "active", guardianAddress: GUARDIAN } } } as any);
+  const newOwner = `0x${"7".repeat(40)}` as const;
+  let pending: any = { newOwners: [newOwner], newThreshold: 1, executeAfter: Math.floor(at(3 * 24 * 60).getTime() / 1000) };
+  const readState = async () => ({ moduleAddress: `0x${"4".repeat(40)}`, moduleEnabled: true, guardians: [GUARDIAN], threshold: 1, pending }) as any;
+  const before = inbox.length;
+  assert.equal(await sweepUntrackedRecoveries(at(60), { mailOn: true, readState }), 1);
+  assert.equal(inbox.length, before + 1);
+  assert.match(to(inbox.at(-1)!), /gus@example\.com/);
+  assert.match(body(inbox.at(-1)!), /cancel/i);
+  assert.equal(await sweepUntrackedRecoveries(at(61), { mailOn: true, readState }), 0, "once per pending recovery");
+  // A new pending recovery (another executeAfter) that a request stands for: the request's own mails cover it.
+  pending = { ...pending, executeAfter: pending.executeAfter + 60 };
+  await mkReq("gus", "REVIEW_PENDING", { zoldenburg: { reference: "ZR-SECRET-REF", newOwners: [newOwner] } });
+  assert.equal(await sweepUntrackedRecoveries(at(62), { mailOn: true, readState }), 0);
+  // Nothing pending, or a Safe without Zoldenburg's guardian: nothing to say.
+  pending = null;
+  assert.equal(await sweepUntrackedRecoveries(at(63), { mailOn: true, readState }), 0);
+  assert.equal(await sweepUntrackedRecoveries(at(64), { mailOn: false, readState }), 0);
 });
 
 await t("no log line carries an address or the reference", () => {

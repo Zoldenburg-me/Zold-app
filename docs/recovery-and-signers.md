@@ -70,14 +70,16 @@ guardian built behind `TURNKEY_GUARDIANS`: `recovery-guardians-plan.md`.
   On Base mainnet the guardian is a Safe the
   owner holds, 1-of-3 (`0x222222222211B5eB5be634822404F66f1A3adB00`,
   `wallets.json`): each of its three owners is one of the owner's hardware
-  wallets and can act as the guardian alone. /admin checks a 65-byte ECDSA signature and refuses
-  a contract guardian, so every mainnet recovery is confirmed from the Safe
-  in Safe Cover, outside the console's gate: the operator checks the ID and
-  bank steps below by hand before signing. Admin → Recoveries' guardian
-  wallet test and its sign step stop at "Select the guardian account" with
-  this guardian (the browser wallet holds the Safe's owners, not the Safe);
-  that is the contract guardian, not a broken wallet. The console's Safe
-  Cover link opens `SAFE_COVER_URL`, by default `https://recovery.candide.dev`. The same Safe is the Candide
+  wallets and can act as the guardian alone. /admin signs for it: when the
+  guardian has code, `sign-request` hands out the guardian Safe's own
+  `SafeMessage` over the module's digest and names its owners, any one of
+  them signs it, `execute` asks the guardian Safe's `isValidSignature` and
+  the module asks it again (EIP-1271, OpenZeppelin `SignatureChecker`). A
+  guardian Safe that needs more than one owner is refused
+  (`GUARDIAN_THRESHOLD`). The Shell shows only the digest as the message
+  bytes; the console prints the Safe and owners that digest stands for. The
+  guardian wallet test works the same way. Safe Cover stays possible, but
+  it skips every check below. The console's Safe Cover link opens `SAFE_COVER_URL`, by default `https://recovery.candide.dev`. The same Safe is the Candide
   custodial withdrawer.
   **The API never holds the guardian key**, recomputes the digest from the
   module before accepting a signature, and moves a request only on what the
@@ -134,7 +136,14 @@ guardian built behind `TURNKEY_GUARDIANS`: `recovery-guardians-plan.md`.
   until it pays again. **The gate binds the admin console, not the guardian
   key:** a signature made outside /admin (Safe Cover, by hand) still reaches
   the chain, and the sweep follows the chain to finalisation, so the
-  operator rule is never to sign while a check is missing.
+  operator rule is never to sign while a check is missing. Such a request
+  is marked `signedOutsideConsole` and its factors stay unpassed unless an
+  operator's /sync, with every check passing, records the review. A
+  recovery on chain that no request stands for (the guardian signed with
+  no request open) mails the owner once (`sweepUntrackedRecoveries`,
+  `recovery/owner-alerts.ts`), for accounts with Zoldenburg as guardian.
+  /admin refuses a request naming any Safe but the account's own
+  (`WRONG_SAFE`), so a company's Safe is never signed for.
 - **Each recovery needs a second 1 € from the enrolled account.** The
   recovery page (`/recovery/zoldenburg/:id/bank-code`, request secret
   required) issues a recovery code; the person sends at least 1 € with it from
