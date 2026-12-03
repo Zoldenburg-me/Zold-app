@@ -146,7 +146,10 @@ const client = {
   async getOrder(id: string) {
     const order = mon.orders[id];
     if (!order) throw new MoneriumApiError("Monerium answered 500", 500);
-    return order;
+    // Monerium answers with the order as placed: echo the signed payout's fields.
+    const p = (await store.findAccount("acc_co"))?.moneriumPayouts?.find((r) => r.orderId === id);
+    const placed = p ? { id, kind: "redeem", currency: "eur", amount: p.amountEur.toFixed(2), address: p.safeAddress, counterpart: { identifier: { iban: p.recipientIban } }, chain: MONERIUM.chain, memo: p.memo } : {};
+    return { ...placed, ...order };
   },
 };
 const io = {

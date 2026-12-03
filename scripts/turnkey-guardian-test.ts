@@ -1052,5 +1052,15 @@ await check("wallet/turnkey.ts is the only file that creates a sub-org, and only
   assert.match(body.slice(0, 400), /assertPersonOnlySubOrg/, "the create call asserts the payload right before sending it");
 });
 
+await check("the Safe deployment adds only the signup guardian the deploying browser names", async () => {
+  const { signupGuardian } = await import("../services/api/src/routes/auth.js");
+  const g = { kind: "self-social", address: `0x${"ab".repeat(20)}`, turnkeySubOrgId: "sub-mine", status: "created", createdAt: new Date().toISOString() };
+  const u = { id: "u_sg", passkeySafe: { address: `0x${"cd".repeat(20)}`, status: "planned", socialGuardians: [g] } } as any;
+  assert.equal(signupGuardian(u, undefined), undefined, "unnamed: a guardian a stolen session recorded does not ride the opaque deployment hash");
+  assert.equal(signupGuardian(u, "sub-other"), undefined);
+  assert.equal(signupGuardian(u, "sub-mine")?.address, g.address);
+  assert.equal(signupGuardian({ ...u, passkeySafe: { ...u.passkeySafe, importedAt: "x" } }, "sub-mine"), undefined);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

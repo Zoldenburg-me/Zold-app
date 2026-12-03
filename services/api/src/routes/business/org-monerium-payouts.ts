@@ -41,7 +41,7 @@ import { safeEurBalance } from "../../chain.js";
 import { ibanChecksumValid, normaliseIban } from "../../domain/contacts.js";
 import { orgEntity } from "../../domain/org-entity.js";
 import { companyEurAccount, companyIbanState } from "../../domain/org-monerium-iban.js";
-import { capPayouts, payoutStateOf, publicPayout, recentPayouts } from "../../domain/org-monerium-payout.js";
+import { capPayouts, payoutOrderDiffers, payoutStateOf, publicPayout, recentPayouts } from "../../domain/org-monerium-payout.js";
 import { bankRunDraftState, bankRunReport, withPayoutState } from "../../domain/company-bank-run.js";
 import { activity } from "../../domain/drafts.js";
 import { roleCan } from "../../domain/roles.js";
@@ -519,6 +519,63 @@ export function payoutKit(io: OrgPayoutIo) {
   return { payoutable, safeBalance, writePayouts, writePayout, patchPayout, payoutOf, availableNow, placePayout };
 }
 
+/**
+ * Re-reads up to five of the company's orders Monerium still holds, from the
+ * list and from the Monerium poller. A read failure leaves the stored state:
+ * never a claim of success. A terminal answer that is not the order the owner
+ * signed (id, amount, IBAN, Safe, chain, memo) is `unknown`, never `failed`:
+ * a released hold would invite a second payment while the first may still go.
+ */
+export async function reconcilePendingPayouts(org: Organisation, io: OrgPayoutIo = livePayoutIo): Promise<void> {
+  if (!org.monerium || orgMoneriumStatus(org.monerium) !== "connected") return;
+  const account = companyEurAccount(await store.accountsOf(org.id));
+  if (!account) return;
+  // Every pending order, oldest first, read five at a time from where the
+  // last call stopped: an old order still reserving money is re-read too.
+  const all = [...(account.moneriumPayouts ?? [])]
+    .filter((p) => p.orderId && p.state === "pending")
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  if (!all.length) return;
+  const from = (reconcileCursor.get(account.id) ?? 0) % all.length;
+  const waiting = [...all.slice(from), ...all.slice(0, from)].slice(0, 5);
+  reconcileCursor.set(account.id, from + waiting.length);
+  const { patchPayout } = payoutKit(io);
+  let api: CompanyMonerium;
+  try {
+    api = io.monerium(org);
+  } catch (err) {
+    console.warn(`org-monerium-payouts: opening the company's Monerium keys failed: ${redactedMessage(err)}`);
+    return;
+  }
+  for (const p of waiting) {
+    try {
+      const order = await api.getOrder(p.orderId!);
+      const providerState = typeof order?.meta?.state === "string" ? order.meta.state : typeof order?.state === "string" ? order.state : undefined;
+      if (!providerState || providerState === p.providerState) continue;
+      const state = payoutStateOf(providerState);
+      const differs = state === "pending" ? undefined : payoutOrderDiffers(p, order, MONERIUM.chain);
+      if (differs) {
+        console.warn(`org-monerium-payouts: order ${p.orderId} does not match payout ${p.id} (${differs})`);
+        await patchPayout(account.id, p.id, {
+          state: "unknown",
+          error: `Monerium's order does not match the signed payout (${differs}). The amount stays reserved until support checks it.`,
+        });
+        continue;
+      }
+      const processedAt = state === "sent" ? processedAtOf(order) : undefined;
+      await patchPayout(account.id, p.id, {
+        providerState,
+        ...(processedAt ? { processedAt } : {}),
+        state,
+        ...(state === "failed" ? { error: "Monerium rejected the payout order. Nothing was sent." } : {}),
+      });
+    } catch (err) {
+      const why = err instanceof MoneriumApiError ? `Monerium answered ${err.status}` : redactedMessage(err);
+      console.warn(`org-monerium-payouts: reading payout ${p.id} failed: ${why}`);
+    }
+  }
+}
+
 export function createOrgMoneriumPayoutRoutes(
   deps: { ctxOf: (req: express.Request, res: express.Response) => Promise<OrgContext | undefined> },
   io: OrgPayoutIo = livePayoutIo,
@@ -776,36 +833,7 @@ export function createOrgMoneriumPayoutRoutes(
     if (!ctx) return;
     const account = companyEurAccount(await store.accountsOf(ctx.org.id));
     if (!account) return res.json({ payouts: [] });
-    // Orders Monerium still holds are re-read (at most five a call). A read
-    // failure leaves the stored state: never a claim of success.
-    if (ctx.org.monerium && orgMoneriumStatus(ctx.org.monerium) === "connected") {
-      // Every pending order, oldest first, read five at a time from where the
-      // last call stopped: an old order still reserving money is re-read too.
-      const all = [...(account.moneriumPayouts ?? [])]
-        .filter((p) => p.orderId && p.state === "pending")
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-      const from = all.length ? (reconcileCursor.get(account.id) ?? 0) % all.length : 0;
-      const waiting = [...all.slice(from), ...all.slice(0, from)].slice(0, 5);
-      reconcileCursor.set(account.id, from + waiting.length);
-      for (const p of waiting) {
-        try {
-          const order = await io.monerium(ctx.org).getOrder(p.orderId!);
-          const providerState = typeof order?.meta?.state === "string" ? order.meta.state : typeof order?.state === "string" ? order.state : undefined;
-          if (!providerState || providerState === p.providerState) continue;
-          const state = payoutStateOf(providerState);
-          const processedAt = state === "sent" ? processedAtOf(order) : undefined;
-          await patchPayout(account.id, p.id, {
-            providerState,
-            ...(processedAt ? { processedAt } : {}),
-            state,
-            ...(state === "failed" ? { error: "Monerium rejected the payout order. Nothing was sent." } : {}),
-          });
-        } catch (err) {
-          const why = err instanceof MoneriumApiError ? `Monerium answered ${err.status}` : redactedMessage(err);
-          console.warn(`org-monerium-payouts: reading payout ${p.id} failed: ${why}`);
-        }
-      }
-    }
+    await reconcilePendingPayouts(ctx.org, io);
     res.json({
       payouts: recentPayouts((await store.findAccount(account.id))!.moneriumPayouts)
         .map((p) => ({ ...publicPayout(p), ...(clearRefusal(p) ? {} : { clearable: true }) })),

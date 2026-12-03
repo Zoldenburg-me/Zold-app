@@ -65,6 +65,8 @@ export interface TurnkeyRecoveryDeps {
  * a passkey the start is refused until one times out (TURNKEY_REQUEST_TTL_MS).
  */
 const MAX_OPEN = 5;
+/** How long one passkey ceremony may take before its request can be evicted. */
+const CEREMONY_TTL_MS = 5 * 60_000;
 /** How long a Google/Apple recovery waits for its guardian's login. The
  *  login is the next step on the same page, so an hour is generous, and it
  *  frees a slot a stranger filled. The waiting period starts after. */
@@ -196,7 +198,10 @@ export function createTurnkeyRecoveryRouter({
           if (live.some((r) => r.status === "GRACE_PERIOD" || r.status === "RELAYING")) return "UNDER_WAY" as const;
           const waiting = live.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
           if (waiting.length >= MAX_OPEN) {
-            const spare = waiting.find((r) => r.status === "PASSKEY_PENDING");
+            // The oldest with no passkey, once past its ceremony: a flood of
+            // starts cannot push out someone registering their new passkey.
+            const idleBefore = Date.now() - CEREMONY_TTL_MS;
+            const spare = waiting.find((r) => r.status === "PASSKEY_PENDING" && Date.parse(r.turnkey?.ceremonyAt ?? r.requestedAt) <= idleBefore);
             if (!spare || !(await store.updateRecoveryRequestFrom(spare.id, ["PASSKEY_PENDING"], { status: "EXPIRED" }))) return undefined;
           }
           const now = new Date();
@@ -235,6 +240,8 @@ export function createTurnkeyRecoveryRouter({
         gracePeriodSeconds: recoveryGracePeriodSeconds(moduleAddress),
       };
       if (request.status === "PASSKEY_PENDING") {
+        // A resume starts a new ceremony: it is not evicted mid-way.
+        if (open) await store.updateRecoveryRequest(request.id, { turnkey: { ...request.turnkey!, ceremonyAt: new Date().toISOString() } });
         out.registerChallenge = issueChallenge("register", `recovery:${request.id}`);
         out.rpId = SECURITY.rpId;
         out.submitTo = `/api/recovery/turnkey/requests/${request.id}/passkey`;

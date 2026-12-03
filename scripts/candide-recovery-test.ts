@@ -582,24 +582,19 @@ try {
     assert.ok(!ok.text.includes("accessHash"));
   });
 
-  await t("a second caller naming the email never gets the first request's id; they get their own, and the first is superseded", async () => {
+  await t("a second caller naming the email never gets the first request's id, and cannot supersede it while its owner is mid-ceremony", async () => {
     const other = await call("/api/recovery/candide", { email: EMAIL }, undefined, "");
-    assert.equal(other.status, 201, JSON.stringify(other.data));
-    assert.notEqual(other.data.id, recovery.id);
+    assert.equal(other.status, 409, JSON.stringify(other.data));
+    assert.equal(other.data.code, "RECOVERY_IN_PROGRESS");
     assert.ok(!other.text.includes(recovery.id), "the first request's id is not disclosed");
-    assert.ok(other.data.recoverySecret && other.data.recoverySecret !== secret);
-    // The superseded request is dead: its own passkey step refuses.
-    const stale = await rc(recovery.submitTo, newPasskey.register(recovery.registerChallenge));
-    assert.equal(stale.status, 409, JSON.stringify(stale.data));
-    assert.equal(stale.data.status, "CANCELED");
-    // The one without its secret cannot register a passkey on the new request either.
-    const hijack = await rc(other.data.submitTo, newPasskey.register(other.data.registerChallenge), undefined, secret);
+    assert.ok(!other.data.recoverySecret);
+    // One without the secret cannot register a passkey on the owner's request.
+    const hijack = await rc(recovery.submitTo, newPasskey.register(recovery.registerChallenge), undefined, randomBytes(32).toString("base64url"));
     assert.equal(hijack.status, 404, JSON.stringify(hijack.data));
-    recovery = other.data;
-    secret = other.data.recoverySecret;
     // The hijack attempt consumed nothing: resume re-issues a register challenge.
     const resumed = await call("/api/recovery/candide", { email: EMAIL, recoverySecret: secret }, undefined, "");
     assert.equal(resumed.status, 200, JSON.stringify(resumed.data));
+    assert.equal(resumed.data.id, recovery.id, "the owner's request lives on");
     recovery = { ...recovery, ...resumed.data };
   });
 

@@ -1044,6 +1044,8 @@ export interface RecoveryRequest {
    * still has the right to cancel.
    */
   candide?: {
+    /** When its latest passkey ceremony began (a resume starts a new one). */
+    ceremonyAt?: string;
     /** sha256 (hex) of the per-request secret given once to the browser that
      *  started the recovery. Every by-id route requires the secret; neither the
      *  id nor the account's email is enough. Not on the public projection. */
@@ -1142,6 +1144,8 @@ export interface RecoveryRequest {
    */
   turnkey?: {
     accessHash?: string;
+    /** When its latest passkey ceremony began (a resume starts a new one). */
+    ceremonyAt?: string;
     guardianSubOrgId?: string;
     newPasskey?: NonNullable<RecoveryRequest["zoldenburg"]>["newPasskey"];
     newOwners?: `0x${string}`[];

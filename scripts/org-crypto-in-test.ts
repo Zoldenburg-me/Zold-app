@@ -244,6 +244,7 @@ try {
     assert.equal(d.conversionIntent?.txHash, txHash, "the intent stays for the settle, with its transaction");
     assert.equal(await companyConversionInFlight("acc_1", txHash), true, "followed, not settled: its transaction's EURe waits for the settle to name the output");
     assert.equal(await companyConversionInFlight("acc_1", `0x${"99".repeat(32)}`), false, "EURe in any other transaction is money in");
+    assert.equal(await companyConversionInFlight("acc_1", txHash, Date.now() + 16 * 60_000), false, "a bundler that never answers does not hold the scan for good");
     assert.equal(await followCompanyConversions(), 0, "followed once");
     // The settle is the person's code: no receipt yet leaves the row as it is.
     await settleUnconfirmedConversions(async () => null as any);
