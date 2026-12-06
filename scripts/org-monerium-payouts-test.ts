@@ -496,6 +496,22 @@ try {
     assert.equal(p.state, "sent", "the poller path moves it with no one opening the list");
   });
 
+  await check("a reconcile never writes over a row another reconcile moved while it read", async () => {
+    await reset();
+    mon.placeAnswer = { id: "ord_r", meta: { state: "pending" } };
+    assert.equal((await pay({ amountEur: 30 })).status, 200);
+    mon.orders = { ord_r: { id: "ord_r", amount: "31.00", meta: { state: "rejected" } } };
+    const { reconcilePendingPayouts } = await import("../services/api/src/routes/business/org-monerium-payouts.js");
+    // The poller settles the row as sent while this read is in flight.
+    const slow = { ...io, monerium: (org: any) => ({ ...io.monerium(org), getOrder: async (id: string) => {
+      const acc = (await store.findAccount("acc_co"))!;
+      await store.updateAccount("acc_co", { moneriumPayouts: acc.moneriumPayouts!.map((r) => r.orderId === id ? { ...r, state: "sent" as const, providerState: "processed" } : r) });
+      return await client.getOrder(id);
+    } }) };
+    await reconcilePendingPayouts((await store.findOrganisation("org_co"))!, slow as any);
+    assert.equal((await payouts())[0].state, "sent", "no reservation put back for money that already left");
+  });
+
   await check("payout history stays on the EUR account after the keys are removed", async () => {
     await reset();
     mon.placeAnswer = { id: "ord_keep", meta: { state: "processed" } };

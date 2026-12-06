@@ -26,7 +26,7 @@
 import "./_test-env.js";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
@@ -43,7 +43,7 @@ process.env.ALLOW_FIXED_RATES = "1";
 const { initStore, store } = await import("../services/api/src/store.js");
 const { resolveOrg } = await import("../services/api/src/routes/org-context.js");
 const { createOrgCryptoDepositRoutes, companyConversionSignRefusal, CONVERT_KIND } = await import("../services/api/src/routes/business/org-crypto-deposits.js");
-const { followCompanyConversions, settleOnArrival, settleUnconfirmedConversions, companyDepositBlocker, companyConversionInFlight, valueUnratedReceipts } = await import("../services/api/src/adapters/crypto-deposits.js");
+const { followCompanyConversions, settleOnArrival, settleUnconfirmedConversions, companyDepositBlocker, companyConversionInFlight, unsettledConversionTx, valueUnratedReceipts } = await import("../services/api/src/adapters/crypto-deposits.js");
 const { writeAccountStatementLines } = await import("../services/api/src/bookkeeping/writer.js");
 const { safeOperationDigest } = await import("../services/api/src/wallet/candide.js");
 const { settlementRef } = await import("../services/api/src/domain/invoices.js");
@@ -245,6 +245,13 @@ try {
     assert.equal(await companyConversionInFlight("acc_1", txHash), true, "followed, not settled: its transaction's EURe waits for the settle to name the output");
     assert.equal(await companyConversionInFlight("acc_1", `0x${"99".repeat(32)}`), false, "EURe in any other transaction is money in");
     assert.equal(await companyConversionInFlight("acc_1", txHash, Date.now() + 16 * 60_000), false, "a bundler that never answers does not hold the scan for good");
+    // Past the hold its EURe is still told apart: recorded for review, never money in.
+    assert.equal(unsettledConversionTx("acc_1", txHash, await store.list("cryptoDeposits")), true, "past the hold, still the conversion's transaction");
+    assert.equal(unsettledConversionTx("acc_1", `0x${"99".repeat(32)}`, await store.list("cryptoDeposits")), false);
+    assert.equal(unsettledConversionTx("acc_2", txHash, await store.list("cryptoDeposits")), false);
+    const scanSrc = readFileSync(new URL("../services/api/src/adapters/crypto-deposits.ts", import.meta.url), "utf8");
+    assert.match(scanSrc, /holding: review \? "refused" : "awaiting_approval"/, "the scan records it refused");
+    assert.match(scanSrc, /recorded\.id === depositId && !review\) fresh\.push/, "a review row pays no link or invoice");
     assert.equal(await followCompanyConversions(), 0, "followed once");
     // The settle is the person's code: no receipt yet leaves the row as it is.
     await settleUnconfirmedConversions(async () => null as any);

@@ -348,6 +348,9 @@ await check("the login is recorded on the new account before the deployment, onc
   await run("obAddSocialGuardian()");
   answer = () => ({});
   assert.equal(run("obSignupGuardian"), "sub-1", "the deployment names the guardian this browser recorded");
+  assert.equal(run('sessionStorage.getItem("zold-signup-guardian")'), "sub-1", "kept for a reload before the deployment");
+  run("obSetSignupGuardian(null)");
+  assert.equal(run('sessionStorage.getItem("zold-signup-guardian")'), null, "cleared once the Safe is deployed");
   assert.match(readFileSync(path.join(ROOT, "services/api/public/app/onboarding.js"), "utf8"), /passkey-safe\/deployment`, obSignupGuardian \? \{ guardian: obSignupGuardian \}/);
 });
 await check("an email login made at signup is handed over as its verification token alone", async () => {

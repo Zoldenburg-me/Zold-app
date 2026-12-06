@@ -510,14 +510,32 @@ try {
   await check("at most five requests wait per account; a new start expires the oldest one without a passkey, once past its ceremony", async () => {
     for (const r of (await waitingFor("u_none"))) await store.updateRecoveryRequest(r.id, { status: "EXPIRED" });
     const ids: string[] = [];
-    for (let i = 0; i < 5; i++) ids.push((await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" })).body.id);
+    const starts: any[] = [];
+    for (let i = 0; i < 5; i++) starts.push((await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" })).body);
+    ids.push(...starts.map((b) => b.id));
+    // Every holder resumes: all five are mid-ceremony, none is evicted.
+    for (const b of starts) {
+      const r = await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com", recoverySecret: b.recoverySecret });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.id, b.id);
+    }
     const flood = await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" });
     assert.equal(flood.status, 429, "every request is mid-ceremony: none is evicted");
     assert.equal((await store.findRecoveryRequest(ids[0]))!.status, "PASSKEY_PENDING", "the owner registering a passkey is not pushed out");
-    await store.updateRecoveryRequest(ids[0], { requestedAt: new Date(Date.now() - 6 * 60_000).toISOString() });
+    assert.ok((await store.findRecoveryRequest(ids[0]))!.turnkey?.accessHash, "the resume merged into the stored row");
+    const r0 = (await store.findRecoveryRequest(ids[0]))!;
+    await store.updateRecoveryRequest(ids[0], { turnkey: { ...r0.turnkey!, ceremonyAt: new Date(Date.now() - 6 * 60_000).toISOString() } });
     ids.push((await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" })).body.id);
     assert.equal((await waitingFor("u_none")).length, 5);
     assert.equal((await store.findRecoveryRequest(ids[0]))!.status, "EXPIRED");
+  });
+
+  await check("a request nobody resumed is not protected by its age: a stranger restarting cannot hold every slot", async () => {
+    for (const r of (await waitingFor("u_none"))) await store.updateRecoveryRequest(r.id, { status: "EXPIRED" });
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i++) ids.push((await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" })).body.id);
+    assert.equal((await waitingFor("u_none")).length, 5);
+    assert.equal((await store.findRecoveryRequest(ids[0]))!.status, "EXPIRED", "the oldest unresumed one makes room at once");
   });
 
   await check("a stranger's starts never expire the owner's request once its passkey is in; with every slot holding one, starts are refused", async () => {

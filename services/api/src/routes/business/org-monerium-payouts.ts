@@ -397,10 +397,11 @@ export function payoutKit(io: OrgPayoutIo) {
     });
   /** The row and its run line are one write: a line never stays behind its
    *  row (the list re-reads only rows Monerium still holds). */
-  const patchPayout = (accountId: string, id: string, patch: Partial<CompanyBankPayout>) =>
+  /** `when` is checked on the locked row: the patch applies only if it holds. */
+  const patchPayout = (accountId: string, id: string, patch: Partial<CompanyBankPayout>, when?: (stored: CompanyBankPayout) => boolean) =>
     store.tx(async () => {
       const at = new Date().toISOString();
-      await writePayouts(accountId, (rows) => rows.map((p) => (p.id === id ? { ...p, ...patch, updatedAt: at } : p)));
+      await writePayouts(accountId, (rows) => rows.map((p) => (p.id === id && (!when || when(p)) ? { ...p, ...patch, updatedAt: at } : p)));
       await mirror(accountId, id);
     });
   /** The account's payouts as stored now, read after the balance: a row
@@ -548,6 +549,9 @@ export async function reconcilePendingPayouts(org: Organisation, io: OrgPayoutIo
     return;
   }
   for (const p of waiting) {
+    // Written only over the row this read started from: the poller and the
+    // list both reconcile, and a row the other already moved stays as it is.
+    const unchanged = (stored: CompanyBankPayout) => stored.state === "pending" && stored.providerState === p.providerState;
     try {
       const order = await api.getOrder(p.orderId!);
       const providerState = typeof order?.meta?.state === "string" ? order.meta.state : typeof order?.state === "string" ? order.state : undefined;
@@ -559,7 +563,7 @@ export async function reconcilePendingPayouts(org: Organisation, io: OrgPayoutIo
         await patchPayout(account.id, p.id, {
           state: "unknown",
           error: `Monerium's order does not match the signed payout (${differs}). The amount stays reserved until support checks it.`,
-        });
+        }, unchanged);
         continue;
       }
       const processedAt = state === "sent" ? processedAtOf(order) : undefined;
@@ -568,7 +572,7 @@ export async function reconcilePendingPayouts(org: Organisation, io: OrgPayoutIo
         ...(processedAt ? { processedAt } : {}),
         state,
         ...(state === "failed" ? { error: "Monerium rejected the payout order. Nothing was sent." } : {}),
-      });
+      }, unchanged);
     } catch (err) {
       const why = err instanceof MoneriumApiError ? `Monerium answered ${err.status}` : redactedMessage(err);
       console.warn(`org-monerium-payouts: reading payout ${p.id} failed: ${why}`);

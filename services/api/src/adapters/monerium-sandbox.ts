@@ -938,10 +938,21 @@ export function startDepositPoller() {
         else if (u.funding?.status === "active" && u.iban) await verifyIbanBinding(u);
       }
       await recheckCompanyIbans();
-      // A company payout moves on without anyone opening its list.
-      for (const { org } of (await companiesWithOwnKeys())) await reconcilePendingPayouts(org);
     } catch (err: any) {
       console.error(`monerium poll failed: ${moneriumFailureReason(err)}`);
+    }
+    // A company payout moves on without anyone opening its list: outside the
+    // try above, so a failing user step does not hold it, and per company.
+    try {
+      for (const { org } of (await companiesWithOwnKeys())) {
+        try {
+          await reconcilePendingPayouts(org);
+        } catch (err: any) {
+          console.error(`monerium poll: company payouts of ${org.id} not read: ${moneriumFailureReason(err)}`);
+        }
+      }
+    } catch (err: any) {
+      console.error(`monerium poll: company payouts not read: ${moneriumFailureReason(err)}`);
     } finally {
       busy = false;
     }

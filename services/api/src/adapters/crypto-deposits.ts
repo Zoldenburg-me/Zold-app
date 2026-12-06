@@ -389,8 +389,9 @@ export async function companyConversionInFlight(
       const pending = d.txs.some((t) => t.step === "safe.swap(usdc->eure).unconfirmed");
       if (d.holding === "unconfirmed" && pending && intent.txHash.toLowerCase() === tx) {
         // Bounded as the relay below: a bundler that never answers for this op
-        // must not stop every account's deposits. Past it the settle refuses
-        // an output booked as money in, for review.
+        // must not stop every account's deposits. Past it the scan records
+        // this transaction's EURe for review (unsettledConversionTx), never
+        // as money in.
         const op = await store.findSafeOp(intent.safeOpId);
         if (op && now - Date.parse(op.updatedAt) < RELAY_HOLD_MS) return true;
       }
@@ -406,6 +407,18 @@ export async function companyConversionInFlight(
 }
 /** Longer than a relay's own receipt wait. */
 const RELAY_HOLD_MS = 15 * 60_000;
+
+/**
+ * Is this transaction a company conversion whose output is still unnamed,
+ * with no time bound? Once the scan stops waiting for it, its EURe may be the
+ * swap's output: recorded refused, for review, never money in.
+ */
+export function unsettledConversionTx(accountId: string, txHash: string, deposits: readonly CryptoDeposit[]): boolean {
+  const tx = txHash.toLowerCase();
+  return deposits.some((d) => !d.userId && d.accountId === accountId && d.holding === "unconfirmed"
+    && d.conversionIntent?.txHash?.toLowerCase() === tx
+    && d.txs.some((t) => t.step === "safe.swap(usdc->eure).unconfirmed"));
+}
 
 /**
  * Move a company conversion on from its org Safe op (wallet/org-debit.ts
@@ -1082,7 +1095,9 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
       // (transfers/activity.ts lists the same rule). Another EURe
       // log in the same bundle is money in. Read now, not before this scan's
       // awaits: a conversion settled meanwhile has named its output.
-      if (token.token === "EURE" && conversionOutputs(await store.list("cryptoDeposits"), await store.list("transfers"))(txHash, logIndex, depositOwner(owner))) continue;
+      const deposits = await store.list("cryptoDeposits");
+      if (token.token === "EURE" && conversionOutputs(deposits, await store.list("transfers"))(txHash, logIndex, depositOwner(owner))) continue;
+      const review = token.token === "EURE" && !match.user && unsettledConversionTx(match.account.id, txHash, deposits);
       const now = new Date().toISOString();
       /**
        * The acquisition value, stamped once at detection with the rate's
@@ -1113,7 +1128,7 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
           amountUnits: value.toString(),
           ...(/^0x[0-9a-f]{40}$/.test(from) ? { from: from as `0x${string}` } : {}),
           ...(log.blockNumber != null && blockTimes.has(log.blockNumber) ? { arrivedAt: blockTimes.get(log.blockNumber) } : {}),
-          ...(token.token === "EURE" ? { amountEur: eur.fromWei(value), creditedEur: eur.fromWei(value) } : {}),
+          ...(token.token === "EURE" ? { amountEur: eur.fromWei(value), ...(review ? {} : { creditedEur: eur.fromWei(value) }) } : {}),
           ...(token.token === "USDC"
             ? {
                 amountUsdc: usd.fromUnits(value),
@@ -1123,12 +1138,14 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
           settlementAsset: token.token,
           paymentAddress: match.address,
           // Decided by settleOnArrival below, once attribution has run.
-          holding: "awaiting_approval",
+          holding: review ? "refused" : "awaiting_approval",
+          ...(review ? { reason: "may be the output of a company conversion that has not settled yet — nothing was credited; it is being checked" } : {}),
           txs: [],
           detectedAt: now,
           updatedAt: now,
       });
-      if (recorded.id === depositId) fresh.push(recorded);
+      // A review row pays no link or invoice and is not settled.
+      if (recorded.id === depositId && !review) fresh.push(recorded);
     }
   }
 

@@ -198,10 +198,12 @@ export function createTurnkeyRecoveryRouter({
           if (live.some((r) => r.status === "GRACE_PERIOD" || r.status === "RELAYING")) return "UNDER_WAY" as const;
           const waiting = live.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
           if (waiting.length >= MAX_OPEN) {
-            // The oldest with no passkey, once past its ceremony: a flood of
-            // starts cannot push out someone registering their new passkey.
+            // The oldest with no passkey that its holder has not resumed in
+            // the last few minutes: a flood of starts cannot push out someone
+            // registering their new passkey. Age alone protects nothing, or a
+            // stranger restarting every few minutes would hold every slot.
             const idleBefore = Date.now() - CEREMONY_TTL_MS;
-            const spare = waiting.find((r) => r.status === "PASSKEY_PENDING" && Date.parse(r.turnkey?.ceremonyAt ?? r.requestedAt) <= idleBefore);
+            const spare = waiting.find((r) => r.status === "PASSKEY_PENDING" && !(r.turnkey?.ceremonyAt && Date.parse(r.turnkey.ceremonyAt) > idleBefore));
             if (!spare || !(await store.updateRecoveryRequestFrom(spare.id, ["PASSKEY_PENDING"], { status: "EXPIRED" }))) return undefined;
           }
           const now = new Date();
@@ -239,9 +241,17 @@ export function createTurnkeyRecoveryRouter({
         ...(secret ? { recoverySecret: secret } : {}),
         gracePeriodSeconds: recoveryGracePeriodSeconds(moduleAddress),
       };
+      if (open && request.status === "PASSKEY_PENDING") {
+        // A resume starts a ceremony its holder is in: not evicted mid-way.
+        // Merged into the row as it is under the user lock, never a stale copy.
+        const id = request.id;
+        request = (await store.tx(async () => {
+          await store.lockUser(user.id);
+          const cur = await store.findRecoveryRequest(id);
+          return cur && await store.updateRecoveryRequestFrom(id, ["PASSKEY_PENDING"], { turnkey: { ...cur.turnkey!, ceremonyAt: new Date().toISOString() } });
+        })) ?? (await store.findRecoveryRequest(id)) ?? request;
+      }
       if (request.status === "PASSKEY_PENDING") {
-        // A resume starts a new ceremony: it is not evicted mid-way.
-        if (open) await store.updateRecoveryRequest(request.id, { turnkey: { ...request.turnkey!, ceremonyAt: new Date().toISOString() } });
         out.registerChallenge = issueChallenge("register", `recovery:${request.id}`);
         out.rpId = SECURITY.rpId;
         out.submitTo = `/api/recovery/turnkey/requests/${request.id}/passkey`;
