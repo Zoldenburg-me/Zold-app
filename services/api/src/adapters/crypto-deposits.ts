@@ -355,12 +355,16 @@ async function settleCompanyArrival(deposit: CryptoDeposit): Promise<CryptoDepos
   if (!account) throw new Error(`crypto deposit ${deposit.id} names neither a user nor an account`);
   // The org's row is the lock every writer of a company deposit's money takes.
   await store.lockOrganisation(account.orgId);
+  // A refused row (EURe that may be a conversion's output) is settled as it
+  // stands: it stays refused, uncredited, for review.
   const settled = await store.settleCryptoDeposit(deposit.id, (row) =>
-    row.token === "USDC"
-      ? { holding: "held", creditedUsdc: row.amountUsdc ?? 0, reason: "held in the company's Safe" }
-      : { holding: "none", reason: undefined });
+    row.holding === "refused"
+      ? {}
+      : row.token === "USDC"
+        ? { holding: "held", creditedUsdc: row.amountUsdc ?? 0, reason: "held in the company's Safe" }
+        : { holding: "none", reason: undefined });
   if (!settled) return (await store.findCryptoDeposit(deposit.chainId, deposit.txHash, deposit.logIndex)) ?? deposit;
-  if (settled.invoiceId) await recordInvoiceSettlement(settled);
+  if (settled.invoiceId && settled.holding !== "refused") await recordInvoiceSettlement(settled);
   return settled;
 }
 
@@ -835,7 +839,9 @@ export async function linkDepositInvoice(
     // deposit tied to it would be a second payment once it is issued.
     if (current.state === "DRAFT") return { status: 409, body: { error: "That invoice is a draft and has not been issued." } };
 
-    const linked = await t.updateCryptoDeposit(depositId, { invoiceId: current.id });
+    // A refused deposit was never credited: it pays nothing until reviewed.
+    const linked = await t.patchCryptoDeposit(depositId, (d) => (d.holding === "refused" ? null : { invoiceId: current.id }));
+    if (!linked) return { status: 409, body: { error: "This payment is being checked and cannot pay an invoice yet." } };
     // Already settled (it arrived before the link existed)? Then it belongs on
     // the invoice now; the settlement will not be written again on arrival.
     if (linked.settledAt) await recordInvoiceSettlement(linked);

@@ -333,7 +333,9 @@ function eureInLines(inp: StatementInputs): LineDraft[] {
   const isConversionOutput = conversionOutputs(inp.deposits, inp.transfers);
   const out: LineDraft[] = [];
   for (const d of inp.deposits) {
-    if (!ownDeposit(inp, d) || d.token !== "EURE" || !((d.amountEur ?? 0) > 0)) continue;
+    // A refused deposit was never credited (it may be a conversion's output,
+    // under review): no income until it is resolved.
+    if (!ownDeposit(inp, d) || d.token !== "EURE" || d.holding === "refused" || !((d.amountEur ?? 0) > 0)) continue;
     if ((d.from ?? ZERO) === ZERO || booked.has(d.txHash.toLowerCase()) || isConversionOutput(d.txHash, d.logIndex, depositOwner(d))) continue;
     const at = d.arrivedAt ?? d.detectedAt;
     // EURe tied to an invoice it pays is that invoice's payment, as USDC is.

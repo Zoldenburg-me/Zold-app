@@ -59,14 +59,11 @@ export interface TurnkeyRecoveryDeps {
 
 /**
  * Requests waiting for a guardian per account. Anyone who knows the email can
- * start one, so a new start past the cap expires the oldest request that has
- * no new passkey yet, and never one that has: a stranger's starts cannot
- * expire the owner's request once its passkey is in. With every slot holding
- * a passkey the start is refused until one times out (TURNKEY_REQUEST_TTL_MS).
+ * start one, and none is ever evicted to make room: a stranger's starts must
+ * not push out the owner's request mid passkey prompt. With every slot taken
+ * the start is refused until one times out (TURNKEY_REQUEST_TTL_MS).
  */
 const MAX_OPEN = 5;
-/** How long one passkey ceremony may take before its request can be evicted. */
-const CEREMONY_TTL_MS = 5 * 60_000;
 /** How long a Google/Apple recovery waits for its guardian's login. The
  *  login is the next step on the same page, so an hour is generous, and it
  *  frees a slot a stranger filled. The waiting period starts after. */
@@ -185,9 +182,8 @@ export function createTurnkeyRecoveryRouter({
       const secret = open ? undefined : randomBytes(32).toString("base64url");
       let request = open;
       if (!request) {
-        // Counted, evicted and added under the user lock, as the Zoldenburg
-        // start: two starts at once cannot both pass MAX_OPEN, and the spare
-        // is expired only while it still has no passkey.
+        // Counted and added under the user lock, as the Zoldenburg
+        // start: two starts at once cannot both pass MAX_OPEN.
         const added = await store.tx(async () => {
           await store.lockUser(user.id);
           const live = await liveTurnkeyRequests(user.id);
@@ -196,16 +192,7 @@ export function createTurnkeyRecoveryRouter({
           // the chain sync move a request to GRACE_PERIOD without this lock. A
           // start that slips past only fails at relay (the module holds one recovery).
           if (live.some((r) => r.status === "GRACE_PERIOD" || r.status === "RELAYING")) return "UNDER_WAY" as const;
-          const waiting = live.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
-          if (waiting.length >= MAX_OPEN) {
-            // The oldest with no passkey that its holder has not resumed in
-            // the last few minutes: a flood of starts cannot push out someone
-            // registering their new passkey. Age alone protects nothing, or a
-            // stranger restarting every few minutes would hold every slot.
-            const idleBefore = Date.now() - CEREMONY_TTL_MS;
-            const spare = waiting.find((r) => r.status === "PASSKEY_PENDING" && !(r.turnkey?.ceremonyAt && Date.parse(r.turnkey.ceremonyAt) > idleBefore));
-            if (!spare || !(await store.updateRecoveryRequestFrom(spare.id, ["PASSKEY_PENDING"], { status: "EXPIRED" }))) return undefined;
-          }
+          if (live.length >= MAX_OPEN) return undefined;
           const now = new Date();
           const fresh: RecoveryRequest = {
             id: randomUUID(),
@@ -241,16 +228,6 @@ export function createTurnkeyRecoveryRouter({
         ...(secret ? { recoverySecret: secret } : {}),
         gracePeriodSeconds: recoveryGracePeriodSeconds(moduleAddress),
       };
-      if (open && request.status === "PASSKEY_PENDING") {
-        // A resume starts a ceremony its holder is in: not evicted mid-way.
-        // Merged into the row as it is under the user lock, never a stale copy.
-        const id = request.id;
-        request = (await store.tx(async () => {
-          await store.lockUser(user.id);
-          const cur = await store.findRecoveryRequest(id);
-          return cur && await store.updateRecoveryRequestFrom(id, ["PASSKEY_PENDING"], { turnkey: { ...cur.turnkey!, ceremonyAt: new Date().toISOString() } });
-        })) ?? (await store.findRecoveryRequest(id)) ?? request;
-      }
       if (request.status === "PASSKEY_PENDING") {
         out.registerChallenge = issueChallenge("register", `recovery:${request.id}`);
         out.rpId = SECURITY.rpId;

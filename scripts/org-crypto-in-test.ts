@@ -26,7 +26,7 @@
 import "./_test-env.js";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
@@ -249,9 +249,6 @@ try {
     assert.equal(unsettledConversionTx("acc_1", txHash, await store.list("cryptoDeposits")), true, "past the hold, still the conversion's transaction");
     assert.equal(unsettledConversionTx("acc_1", `0x${"99".repeat(32)}`, await store.list("cryptoDeposits")), false);
     assert.equal(unsettledConversionTx("acc_2", txHash, await store.list("cryptoDeposits")), false);
-    const scanSrc = readFileSync(new URL("../services/api/src/adapters/crypto-deposits.ts", import.meta.url), "utf8");
-    assert.match(scanSrc, /holding: review \? "refused" : "awaiting_approval"/, "the scan records it refused");
-    assert.match(scanSrc, /recorded\.id === depositId && !review\) fresh\.push/, "a review row pays no link or invoice");
     assert.equal(await followCompanyConversions(), 0, "followed once");
     // The settle is the person's code: no receipt yet leaves the row as it is.
     await settleUnconfirmedConversions(async () => null as any);
@@ -308,6 +305,24 @@ try {
     const line = (await store.ledgerOf("org_2")).find((x) => x.statement?.links.depositId === e.id);
     assert.equal(line?.statement?.links.invoiceId, "inv_e");
     assert.equal((line as any)?.txType, "invoice_payment");
+  });
+
+  await check("EURe recorded refused (a conversion's output may be in it) stays refused: no credit, no invoice paid, no income line", async () => {
+    await invoice("inv_r", "org_2");
+    const eure = { accountId: "acc_2", token: "EURE", amountUnits: (40n * 10n ** 18n).toString(), amountUsdc: undefined, amountEur: 40, receipt: undefined };
+    const r = await deposit({ ...eure, holding: "refused", reason: "may be the output of a company conversion that has not settled yet", invoiceId: "inv_r" });
+    assert.equal(r.holding, "refused", "the settle on arrival leaves it for review");
+    assert.ok(r.settledAt, "settled as it stands: no later sweep turns it into money in");
+    assert.equal(r.creditedEur, undefined);
+    assert.equal(await paidBy("inv_r", r.id), false, "it pays no invoice");
+    const link = await call("POST", `/orgs/org_2/crypto-deposits/${r.id}/invoice`, "u_owner", { invoiceId: "inv_r" });
+    assert.equal(link.status, 409, JSON.stringify(link.data));
+    assert.equal(await paidBy("inv_r", r.id), false, "nor once linked by hand");
+    const ok = await deposit(eure);
+    await writeAccountStatementLines((await store.findAccount("acc_2"))!);
+    const lines = (await store.ledgerOf("org_2")).filter((e) => e.statement?.links.depositId);
+    assert.ok(lines.some((e) => e.statement!.links.depositId === ok.id), "ordinary EURe is booked");
+    assert.ok(!lines.some((e) => e.statement!.links.depositId === r.id), "the refused one is not income");
   });
 
   await check("a deposit valued late rewrites the invoice payment it settled at no value", async () => {
