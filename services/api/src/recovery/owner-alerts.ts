@@ -11,8 +11,8 @@
  *
  * - One mail per event per request, recorded on the request (`ownerAlerts`).
  * - "Asked": open requests only, at most one per account per window. A
- *   stranger can restart a recovery as often as the rate limit allows (an
- *   email/SMS start supersedes the last), so each restart is marked covered
+ *   stranger can start again once each request expires, as often as the
+ *   rate limit allows, so each restart is marked covered
  *   by the mail already sent rather than mailed again.
  * - "Under way": every request that reaches GRACE_PERIOD, never held back.
  *   A request first seen there gets this mail alone.

@@ -911,8 +911,9 @@ export async function sweepStrandedTransfers(): Promise<number> {
   const busy = (id: string) => executing.has(id) || compensating.has(id);
   let n = 0;
   for (const listed of [...await store.list("transfers")]) {
-    // Decided on the row as it is now: an execution may finish while earlier
-    // rows are compensated, and the listed copy would undo its outcome.
+    // The listed copy only skips rows with nothing to do; the action is decided
+    // on the row as it is now, since an execution may finish meanwhile.
+    if (strandedAction(listed, Date.now(), busy) === null) continue;
     const t = await store.findTransfer(listed.id);
     if (!t) continue;
     try {

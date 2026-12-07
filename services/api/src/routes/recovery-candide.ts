@@ -919,7 +919,6 @@ export function createCandideRecoveryRouter(deps: CandideRecoveryDeps) {
         });
       }
       const { request, resumed } = decided;
-      const open = resumed;
       const secret = resumed ? undefined : decided.secret;
       const out: Record<string, unknown> = {
         ...publicRequest(request),
@@ -934,7 +933,7 @@ export function createCandideRecoveryRouter(deps: CandideRecoveryDeps) {
         out.rpId = SECURITY.rpId;
         out.submitTo = `/api/recovery/candide/${request.id}/passkey`;
       }
-      res.status(open ? 200 : 201).json(out);
+      res.status(resumed ? 200 : 201).json(out);
     }),
   );
 
