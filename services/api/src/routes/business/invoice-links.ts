@@ -257,7 +257,7 @@ export function createInvoiceLinkRouter(): express.Router {
       if (badDueDate(dueDate)) {
         return res.status(400).json({ error: "The due date must be a date, YYYY-MM-DD." });
       }
-      const payTo = parsePayTo(req.body?.payTo, invoice.currency);
+      const payTo = parsePayTo(req.body?.payTo, invoice.currency, { usdcOnEuro: true });
       // Submitting locks the invoice: one nobody could pay is refused now.
       const unpayable = payToProblem(invoice.currency, payTo);
       if (unpayable) return res.status(400).json({ error: unpayable });

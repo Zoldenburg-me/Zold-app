@@ -355,8 +355,11 @@ function renderForm(inv) {
       <label for="f-holder">Account holder</label><input id="f-holder" placeholder="Name on the account" />
       <label for="f-iban">IBAN</label><input id="f-iban" placeholder="DE89 3704 0044 0532 0130 00" />
       <label for="f-bic">BIC (optional)</label><input id="f-bic" placeholder="COBADEFFXXX" />
-      ${chains.length ? `<details style="margin-top:.8rem"><summary style="cursor:pointer;color:var(--muted)">Or a wallet address instead, paid in EURe</summary>
+      ${chains.length ? `<details style="margin-top:.8rem"><summary style="cursor:pointer;color:var(--muted)">Or a wallet address instead, paid in EURe or USDC</summary>
         ${walletFields}
+        <label for="f-asset">Paid in</label><select id="f-asset">
+          <option value="EURE">EURe, the invoice’s euros</option>
+          <option value="USDC">USDC, worth the invoice’s euros at the mid rate on the day it is paid</option></select>
       </details>` : ""}`}
     </div>
     <div style="margin-top:1.2rem"><button id="submit">Submit invoice</button></div>
@@ -382,7 +385,7 @@ function renderForm(inv) {
       const iban = usd ? "" : $("#f-iban").value.trim();
       const payTo = iban
         ? { kind: "bank", bank: { holderName: $("#f-holder").value.trim() || $("#f-org").value.trim(), iban, bic: $("#f-bic").value.trim() || undefined } }
-        : wallet ? { kind: "wallet", address: wallet, chainId: Number($("#f-chain").value) } : undefined;
+        : wallet ? { kind: "wallet", address: wallet, chainId: Number($("#f-chain").value), ...($("#f-asset")?.value === "USDC" ? { asset: "USDC" } : {}) } : undefined;
       const r = await api(`/api/invoice-links/${encodeURIComponent(token)}/submit`, {
         method: "POST",
         body: {

@@ -14,7 +14,8 @@
  * because an address-book edit can land between approval and execution.
  */
 import express from "express";
-import { bankLineProblem, walletLineProblem } from "../../domain/invoices.js";
+import { bankLineProblem, rateDriftBps, walletLineProblem } from "../../domain/invoices.js";
+import { midRates } from "../../rates.js";
 import { randomUUID } from "node:crypto";
 import { store } from "../../store.js";
 import { FX, HARNESS, railFeeEur } from "../../config.js";
@@ -454,6 +455,20 @@ export function createDraftRoutes(
       return res.status(409).json({ error: reviewRequired
         ? `This draft is ${draft.state}. This organisation requires a second person to review a payment before it can be sent.`
         : `This draft is ${draft.state} and cannot be sent from that state.` });
+    }
+    // A USDC amount fixed at Pay binds only while the mid stays near it: a
+    // run that waited in review is re-priced by cancelling and paying again.
+    const payAs = line.invoiceId ? (await store.findInvoice(line.invoiceId))?.payment?.payAs : undefined;
+    if (payAs) {
+      const live = await midRates().then((r) => r.eur.USD).catch((err) => {
+        console.error(`draft execute: no EUR/USD rate for ${draft.id}: ${redactedMessage(err)}`);
+        return undefined;
+      });
+      if (!live) return res.status(503).json({ error: "No live EUR/USD rate to check this run's USDC amount against. Nothing was created; try again shortly.", code: "NO_RATE" });
+      const drift = rateDriftBps(live, payAs.usdPerEur);
+      if (drift > FX.QUOTE_BINDING_BPS) {
+        return res.status(409).json({ code: "INVOICE_RATE_MOVED", error: `The EUR/USD rate has moved ${drift} bps since Pay fixed ${payAs.amount} USDC (the limit is ${FX.QUOTE_BINDING_BPS}). Cancel this run and press Pay on the invoice again. Nothing was created.` });
+      }
     }
     const plannedAt = draft.updatedAt;
     const input: CryptoSendInput = { token: line.asset, amount: line.amount, to: d.address, confirmedAddress: d.address, draftId: draft.id };
