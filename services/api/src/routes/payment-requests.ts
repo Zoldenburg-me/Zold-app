@@ -753,11 +753,15 @@ export async function noteDepositSettled(deposit: CryptoDeposit): Promise<void> 
 export async function settleLiveInvoice(id: string, ref: string, update: (i: Invoice) => Partial<Invoice>, replace = false): Promise<string> {
   for (let tries = 0; ; tries++) {
     const liveId = await liveInvoiceId(id, (x) => store.findInvoice(x));
-    if (await store.settleInvoice(liveId, ref, update, replace)) {
+    // Synced on a payment already booked too: a crash between the two writes
+    // is repaired the next time the payment is seen.
+    const settled = await store.settleInvoice(liveId, ref, update, replace);
+    const replaced = !settled && (await store.findInvoice(liveId))?.state === "REPLACED";
+    if (!replaced) {
       await syncInvoiceLinks(liveId);
       return liveId;
     }
-    if ((await store.findInvoice(liveId))?.state !== "REPLACED" || tries >= 3) return liveId;
+    if (tries >= 3) return liveId;
   }
 }
 
@@ -767,7 +771,7 @@ export async function settleLiveInvoice(id: string, ref: string, update: (i: Inv
  * or reconciled: the link stops asking. Part paid elsewhere: the link asks
  * only for the rest. A link payment not yet on the invoice (a deposit not yet
  * settled, a transfer before its credit) is owed less, not counted twice; if
- * those cover the rest the link is left as it is, for their settlement to close.
+ * those cover the rest the link asks for nothing more, and their settlement closes it.
  * Idempotent, so a re-seen payment rewrites nothing.
  */
 export async function syncInvoiceLinks(invoiceId: string, now = new Date()): Promise<void> {
@@ -786,9 +790,9 @@ export async function syncInvoiceLinks(invoiceId: string, now = new Date()): Pro
         const pending = row.payments
           .filter((p) => !(p.orderId && onInvoice.has(`monerium:${p.orderId}`)) && !(p.depositId && onInvoice.has(`deposit:${p.depositId}`)))
           .reduce((sum, p) => sum + p.amountEur, 0);
-        const rest = Math.round((left - pending) * 100) / 100;
+        const rest = Math.max(0, Math.round((left - pending) * 100) / 100);
         const amountEur = Math.round((paidEur(row) + rest) * 100) / 100;
-        return row.state === "OPEN" && rest > 0 && amountEur !== row.amountEur ? { amountEur } : null;
+        return row.state === "OPEN" && amountEur !== row.amountEur ? { amountEur } : null;
       });
     }
   }

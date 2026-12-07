@@ -662,6 +662,18 @@ try {
   const mid = (await store.findPaymentRequest(midLink.id))!;
   check("a deposit on the link not yet settled on the invoice is not asked for again: €50 less €20 on the link less €10 by number leaves €20",
     mid.amountEur! - mid.payments.reduce((t, p) => t + p.amountEur, 0) === 20, JSON.stringify({ amountEur: mid.amountEur }));
+  // The deposit settling later covers what the link would still ask: it asks for nothing more.
+  const covered = await mkInvoice({}, issuedSnapshot(5000, { number: "RE-2026-0781" }));
+  const covLink = await routes.createPaymentRequest(miriam, { methods: ["bank"], expiresAt: new Date(Date.now() + 3_600_000).toISOString(), invoiceId: covered }, { kind: "app" } as any, orgId);
+  await store.recordPaymentRequestPayment(covLink.id, (row) => ({ payments: [...row.payments, { id: "p-unsettled-2", method: "crypto", ref: "deposit:unsettled-0781", depositId: "unsettled-0781", amountEur: 30, kind: "partial", at: new Date().toISOString() } as any] }));
+  await routes.attributeMoneriumOrderToInvoice({ ...sepaOrder, id: "ord-direct-covered", amount: "20.00", memo: "RE-2026-0781" } as any);
+  const cov = (await store.findPaymentRequest(covLink.id))!;
+  check("a link whose unsettled deposit covers the rest asks for nothing more", cov.state === "OPEN" && cov.amountEur === 30, JSON.stringify({ amountEur: cov.amountEur, state: cov.state }));
+  // A crash after the invoice write left the link behind: seeing the payment again repairs it.
+  await store.updatePaymentRequestFrom(covLink.id, ["OPEN"], { amountEur: 50 });
+  const booked = (await store.findInvoice(covered))!.settlements![0];
+  await routes.settleLiveInvoice(covered, invDomain.settlementRef(booked), (row) => invDomain.settlementUpdate(row, booked));
+  check("a payment already on the invoice, seen again, brings its link back in line", (await store.findPaymentRequest(covLink.id))!.amountEur === 30, String((await store.findPaymentRequest(covLink.id))!.amountEur));
   // Reconciled by hand with part of it paid through the link: the link stops asking.
   await store.updateInvoice(linkFirst, { state: "RECONCILED", payment: { manual: { byMemberId: "m", at: new Date().toISOString() } } } as any);
   await routes.syncInvoiceLinks(linkFirst);
@@ -804,8 +816,8 @@ try {
   check("and the sweep writes it down", swept2.expired === 1 && (await store.findPaymentRequest(soon.body.id))!.state === "EXPIRED");
 
   const list = await call("GET", `/api/users/${miriam.id}/payment-requests`, undefined, miriam.id);
-  // 12, not 17: the five refused invoice links left no row behind.
-  check("the owner's list carries every link, newest first, with what the payee can offer — and nothing a refusal created", list.body.requests.length === 12 && list.body.methods.length === 2 && Date.parse(list.body.requests[0].createdAt) >= Date.parse(list.body.requests[1].createdAt), `${list.body.requests.length}`);
+  // 13, not 18: the five refused invoice links left no row behind.
+  check("the owner's list carries every link, newest first, with what the payee can offer — and nothing a refusal created", list.body.requests.length === 13 && list.body.methods.length === 2 && Date.parse(list.body.requests[0].createdAt) >= Date.parse(list.body.requests[1].createdAt), `${list.body.requests.length}`);
   {
     // §2: the sweep reads the open requests, then awaits; a payment recorded
     // in between keeps the request PAID. The payment is made to land after
