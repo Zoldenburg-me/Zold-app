@@ -34,6 +34,7 @@ import type { CryptoDeposit, Transfer, User } from "./store.js";
 import { shownDisplayName } from "./pay.js";
 import { reportedBic } from "./sepa.js";
 import { sliceChars } from "./store/text.js";
+import { coversDue } from "./domain/invoices.js";
 
 export type PaymentMethod = "crypto" | "bank";
 export type PaymentRequestState = "OPEN" | "PAID" | "EXPIRED" | "CANCELLED";
@@ -516,7 +517,7 @@ function paymentKind(r: PaymentRequest, amountEur: number): RequestPayment["kind
   if (r.amountEur === undefined) return "full";
   const outstanding = Math.max(0, r.amountEur - paidEur(r));
   if (amountEur > outstanding + 0.005) return "over";
-  if (amountEur + outstanding * (PAYMENT_REQUESTS.underpayToleranceBps / 10_000) >= outstanding) return "full";
+  if (coversDue(amountEur, outstanding)) return "full";
   return "partial";
 }
 
@@ -572,9 +573,7 @@ export function applyPayment(
   const payments = [...r.payments, { id: randomBytes(8).toString("hex"), ...payment }];
   const next: PaymentRequest = { ...r, payments };
   const total = paidEur(next);
-  const covered =
-    r.amountEur !== undefined &&
-    total + r.amountEur * (PAYMENT_REQUESTS.underpayToleranceBps / 10_000) >= r.amountEur;
+  const covered = r.amountEur !== undefined && coversDue(total, r.amountEur);
   if (covered && r.state === "OPEN") {
     next.state = "PAID";
     next.paidAt = now.toISOString();

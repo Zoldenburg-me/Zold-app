@@ -25,6 +25,7 @@ import type { CryptoDeposit } from "../store.js";
 import { chainName, normaliseIban } from "./contacts.js";
 import { lineNetCents } from "./invoicing.js";
 import { sliceChars } from "../store/text.js";
+import { PAYMENT_REQUESTS } from "../config/payments.js";
 
 export class InvoiceError extends Error {
   constructor(message: string, readonly code?: "OVER_LIMIT") { super(message); }
@@ -533,7 +534,7 @@ export function withSettlement(existing: InvoiceSettlement[] | undefined, s: Inv
 
 /**
  * Put a payment on an invoice, and close an outgoing invoice once its payments
- * cover what it is payable as (half a cent of tolerance for rounding). Short of
+ * cover what it is payable as (within coversDue's tolerance). Short of
  * that it stays SUBMITTED, collectable for the rest.
  *
  * Every path that attributes a payment to an invoice goes through here, so a
@@ -559,15 +560,30 @@ export function settlementUpdate(
   return { settlements };
 }
 
+/** Paid in full: the same short-payment tolerance as the invoice's pay link
+ *  (applyPayment), so a link never reads PAID while its invoice stays open. */
+export function coversDue(paid: number, due: number): boolean {
+  return paid + Math.max(0.005, due * (PAYMENT_REQUESTS.underpayToleranceBps / 10_000)) >= due;
+}
+
 /** When the payments, in the order they arrived, first covered `due`: a
  *  payment valued or recorded late must not move that moment. */
 function coveredAt(settlements: InvoiceSettlement[], due: number): string | undefined {
   let paid = 0;
   for (const x of [...settlements].sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""))) {
     paid += Number.isFinite(x.amountEur) ? x.amountEur : 0;
-    if (paid + 0.005 >= due) return x.at;
+    if (coversDue(paid, due)) return x.at;
   }
   return undefined;
+}
+
+/** What an outgoing invoice still asks for, in euro: payable less every
+ *  payment it holds, whichever way it came. Undefined with no issued amount. */
+export function invoiceOutstandingEur(invoice: Invoice): number | undefined {
+  const due = payableEur(invoice);
+  if (due === undefined) return undefined;
+  const paid = (invoice.settlements ?? []).reduce((sum, x) => sum + (Number.isFinite(x.amountEur) ? x.amountEur : 0), 0);
+  return Math.max(0, Math.round((due - paid) * 100) / 100);
 }
 
 /** Rows written before `ref` existed are keyed by their deposit id. */

@@ -405,6 +405,13 @@ await check("an invoice is paid when its payments, in the order they arrived, fi
   assert.equal(u.state, "PAID");
   assert.equal(u.payment!.paidAt, "2026-10-13T09:00:00.000Z", "covered on Tuesday, when the second payment arrived");
   assert.equal(settlementUpdate({ ...invoice, settlements: [] }, { ref: "deposit:mon", method: "crypto", amountEur: 60, at: "2026-10-12T09:00:00.000Z" } as any).state, undefined, "€60 of €100 leaves it open");
+  // The same short-payment tolerance as its pay link (50 bps by default): a link
+  // never reads PAID while its invoice stays open.
+  const { coversDue } = await import("../services/api/src/domain/invoices.js");
+  assert.equal(coversDue(995, 1000), true, "€995 of €1000 is paid, as the link counts it");
+  assert.equal(coversDue(994.99, 1000), false, "€994.99 of €1000 is not");
+  assert.equal(coversDue(0.995, 1), true, "half a cent of rounding still passes on a small amount");
+  assert.equal(settlementUpdate({ ...invoice, settlements: [] }, { ref: "monerium:short", method: "bank", amountEur: 99.5, at: "2026-10-12T09:00:00.000Z" } as any).state, "PAID", "€99.50 of €100 closes it");
   // Bank credits, the usual path: paid at the credit that completes it.
   const bank = (ref: string, amountEur: number, at: string) => ({ ref, method: "bank", amountEur, at }) as any;
   const open: any = { ...invoice, settlements: [] };
@@ -676,6 +683,8 @@ await check("a link raised for an invoice closes once bank credits pay the invoi
   await pollDepositsOnce();
   assert.equal((await store.findPaymentRequest("pr_inv_inst_num"))!.state, "OPEN");
   assert.equal((await store.findPaymentRequest("pr_inv_inst_link"))!.state, "OPEN");
+  assert.equal((await store.findPaymentRequest("pr_inv_inst_num"))!.amountEur, 40, "paid €60 by number: the link asks for the €40 left");
+  assert.equal((await store.findPaymentRequest("pr_inv_inst_link"))!.amountEur, 100, "paid €60 through the link: it still reads €100, €40 outstanding");
   credit("40.00", "C0MPANYC0DE0005"); // the rest by link
   credit("40.00", "CO-2026-0600"); // the rest by number
   await pollDepositsOnce();
