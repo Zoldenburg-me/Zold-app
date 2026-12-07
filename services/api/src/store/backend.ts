@@ -247,7 +247,8 @@ export interface StoreMethods {
   updateInvoice(id: string, patch: Partial<Invoice>): Promise<Invoice>;
   updateInvoiceFrom(id: string, from: readonly InvoiceState[], patch: Partial<Invoice>): Promise<Invoice | null>;
   settleInvoice(id: string, ref: string, update: (i: Invoice) => Partial<Invoice>, replace?: boolean): Promise<Invoice | null>;
-  startInvoicePayment(invoiceId: string, from: readonly InvoiceState[], draft: DraftPayment): Promise<{ invoice: Invoice; draft: DraftPayment; } | null>;
+  /** `payAs` is written over any earlier one: a new run re-prices. */
+  startInvoicePayment(invoiceId: string, from: readonly InvoiceState[], draft: DraftPayment, payAs?: NonNullable<Invoice["payment"]>["payAs"]): Promise<{ invoice: Invoice; draft: DraftPayment; } | null>;
   addImportedWallet(w: ImportedWallet): Promise<ImportedWallet>;
   findImportedWallet(id: string): Promise<ImportedWallet | undefined>;
   importedWalletsOf(orgId: string): Promise<ImportedWallet[]>;

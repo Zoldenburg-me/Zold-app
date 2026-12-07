@@ -71,6 +71,26 @@ export function paymentReference(invoice: Pick<Invoice, "supplier">, payerName: 
 export const INVOICE_CURRENCIES = ["EUR", "USD"] as const;
 const WALLET_ASSET: Record<string, "EURE" | "USDC"> = { EUR: "EURE", USD: "USDC" };
 
+/** What the run paying this invoice must send: USDC fixed at Pay for a euro
+ *  invoice paid in dollars (`payment.payAs`), otherwise the invoice's own
+ *  token for exactly its total. */
+export function walletPayment(invoice: Invoice): { asset: "EURE" | "USDC" | undefined; amount: string } {
+  const p = invoice.payment?.payAs;
+  return p ? { asset: p.asset, amount: p.amount } : { asset: WALLET_ASSET[invoice.currency], amount: invoice.total };
+}
+
+/** USDC worth `totalEur` at `usdPerEur`, to the cent, half up. Computed in
+ *  integer micro-units so 0.1-style float error never reaches the amount. */
+export function usdcForEur(totalEur: string, usdPerEur: number): string {
+  if (!AMOUNT_RE.test(totalEur) || !Number.isFinite(usdPerEur) || usdPerEur <= 0) throw new InvoiceError("No amount or rate to convert.");
+  const [whole, frac = ""] = totalEur.split(".");
+  const cents = BigInt(whole) * 100n + BigInt((frac + "00").slice(0, 2));
+  const rateMicro = BigInt(Math.round(usdPerEur * 1_000_000));
+  // cents × rate(micro) = USD cents × 10^6; round half up to whole USD cents.
+  const usdCents = (cents * rateMicro + 500_000n) / 1_000_000n;
+  return `${usdCents / 100n}.${String(usdCents % 100n).padStart(2, "0")}`;
+}
+
 const DUE_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 /** A due date that is given and is not YYYY-MM-DD. */
 export const badDueDate = (v: unknown): boolean =>
@@ -106,10 +126,10 @@ export function walletLineProblem(
     return "This run no longer pays its invoice. Cancel it and pay the invoice again from Invoices.";
   }
   const p = invoice.payTo;
-  const asset = WALLET_ASSET[invoice.currency];
+  const { asset, amount } = walletPayment(invoice);
   const exact = p?.kind === "wallet" && !!p.address && p.address.toLowerCase() === String(line.destination.address ?? "").toLowerCase()
-    && line.asset.toUpperCase() === asset && decimal(line.amount) === decimal(invoice.total);
-  return exact ? undefined : `A run that pays an invoice sends exactly what it bills, ${invoice.total} ${asset ?? invoice.currency}, to the wallet the supplier gave. Cancel it and pay the invoice again from Invoices.`;
+    && line.asset.toUpperCase() === asset && decimal(line.amount) === decimal(amount);
+  return exact ? undefined : `A run that pays an invoice sends exactly what it bills, ${amount} ${asset ?? invoice.currency}, to the wallet the supplier gave. Cancel it and pay the invoice again from Invoices.`;
 }
 
 /** Why a bank line no longer pays the invoice it is linked to, or undefined:
@@ -128,7 +148,7 @@ export type InvoicePayee =
 
 /** The draft that pays an invoice may be created only from SUBMITTED, to the
  *  destination the supplier gave: a bank account by SEPA, or a wallet in the
- *  token of the invoice's currency. */
+ *  token of the invoice's currency, or in USDC where the supplier asked for it. */
 export function assertPayable(invoice: Invoice): InvoicePayee {
   if (invoice.direction === "outgoing") throw new InvoiceError("This invoice was issued by you; there is nothing to pay.");
   if (invoice.state === "PAYING") throw new InvoiceError("A payment for this invoice is already under way.");
@@ -138,7 +158,7 @@ export function assertPayable(invoice: Invoice): InvoicePayee {
   if (problem) throw new InvoiceError(`${problem} Ask the supplier, then reconcile this invoice or request a new one.`);
   const p = invoice.payTo!;
   return p.kind === "wallet"
-    ? { kind: "wallet", address: p.address!, chainId: p.chainId!, asset: WALLET_ASSET[invoice.currency] }
+    ? { kind: "wallet", address: p.address!, chainId: p.chainId!, asset: p.asset ?? WALLET_ASSET[invoice.currency] }
     : { kind: "bank", iban: p.bank!.iban!, holderName: p.bank!.holderName, bic: p.bank!.bic };
 }
 

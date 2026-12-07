@@ -28,8 +28,10 @@ import {
   ownerInvoiceView,
   isOverdue,
   newLinkToken,
+  usdcForEur,
   validateSendLinkCreate,
 } from "../../domain/invoices.js";
+import { midRates } from "../../rates.js";
 import { hashPassword, passwordProblem } from "../../domain/passwords.js";
 import { normaliseIban, validateBankAccount } from "../../domain/contacts.js";
 import type { Contact, Invoice } from "../../domain/types.js";
@@ -235,6 +237,26 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
           : "Sending to a wallet is not open here. Reconcile this invoice once it is paid another way." });
       }
 
+      // A euro invoice to a wallet may be paid in USDC instead of EURe: the
+      // supplier asked on the link (payTo.asset), or the payer chooses here.
+      const payIn = req.body?.payIn == null || req.body.payIn === "" ? undefined : String(req.body.payIn).toUpperCase();
+      if (payIn !== undefined) {
+        if (payee.kind !== "wallet") return res.status(400).json({ error: "This supplier gave a bank account; only a wallet can be paid in another token." });
+        if (!(payIn === "USDC" || (payIn === "EURE" && invoice.currency === "EUR"))) {
+          return res.status(400).json({ error: invoice.currency === "EUR" ? "A euro invoice is paid to a wallet in EURe or USDC." : "A dollar invoice is paid in USDC." });
+        }
+      }
+      const walletAsset = payee.kind === "wallet" ? ((payIn as "EURE" | "USDC" | undefined) ?? payee.asset) : undefined;
+      // USDC on a euro invoice: the amount is fixed now, from the live mid,
+      // and recorded with its rate. No rate, no run.
+      let payAs: NonNullable<Invoice["payment"]>["payAs"];
+      if (walletAsset === "USDC" && invoice.currency === "EUR") {
+        const rates = await midRates().catch(() => undefined);
+        const usdPerEur = rates?.eur.USD;
+        if (!rates || !usdPerEur) return res.status(503).json({ error: "No live EUR/USD rate right now, so no USDC amount. Try again shortly, or pay in EURe." });
+        payAs = { asset: "USDC", amount: usdcForEur(invoice.total, usdPerEur), usdPerEur, rateAsOf: rates.asOf, rateProvider: rates.provider, fixedAt: new Date().toISOString() };
+      }
+
       // A wallet is paid from the Safe behind the euro account, in the
       // invoice's token: a dollar account is gated and has no Safe of its own.
       const accountId = typeof req.body?.accountId === "string" ? req.body.accountId : undefined;
@@ -304,9 +326,9 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
               contactId: contact.id,
               invoiceId: invoice.id,
               destination,
-              asset: payee.kind === "wallet" ? payee.asset : invoice.currency,
-              amount: invoice.total,
-              note: `Invoice ${invoice.supplier?.invoiceNumber ?? ""} · ${supplierName}`.trim(),
+              asset: walletAsset ?? invoice.currency,
+              amount: payAs?.amount ?? invoice.total,
+              note: `Invoice ${invoice.supplier?.invoiceNumber ?? ""} · ${supplierName}${payAs ? ` · €${invoice.total} at ${payAs.usdPerEur} USD/EUR` : ""}`.trim(),
               tags: [],
             },
             contact,
@@ -328,16 +350,16 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
         activity: [activity(ctx.member.id, "created", `Pays invoice ${invoice.supplier?.invoiceNumber ?? invoice.id}`)],
         createdAt: now,
         updatedAt: now,
-      });
+      }, payAs);
       if (!started) return res.status(409).json({ error: "A payment for this invoice is already under way." });
       const { invoice: updated, draft } = started;
       res.status(201).json({
         invoice: ownerInvoiceView(updated),
         draft,
         contact,
-        note: paymentReviewRequired(ctx.org)
+        note: (payAs ? `${payAs.amount} USDC for €${invoice.total}, at ${payAs.usdPerEur} USD per EUR. ` : "") + (paymentReviewRequired(ctx.org)
           ? "A draft was created. A second person reviews it, then the account holder signs it."
-          : "A draft was created. The account holder signs it to send.",
+          : "A draft was created. The account holder signs it to send."),
       });
     });
   });

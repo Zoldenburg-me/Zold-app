@@ -1043,8 +1043,20 @@ export const ACTIONS = {
     return "keep";
   },
   "pay-invoice": async (el) => {
-    const r = await api(`/api/orgs/${org.id}/invoices/${el.dataset.id}/pay`, { method: "POST", body: {} });
-    toast(plain(r.note) || "Payment run drafted. It’s in Approvals.");
+    const pay = async (payIn) => {
+      const r = await api(`/api/orgs/${org.id}/invoices/${el.dataset.id}/pay`, { method: "POST", body: payIn ? { payIn } : {} });
+      toast(plain(r.note) || "Payment run drafted. It’s in Approvals.");
+    };
+    const i = iv.invoices.find((x) => x.id === el.dataset.id);
+    // A euro invoice to a wallet goes out as EURe or USDC; the USDC amount is fixed from the mid when Pay is pressed.
+    if (i?.currency !== "EUR" || i.payTo?.kind !== "wallet") return pay();
+    const usdc = i.payTo.asset === "USDC";
+    return dialog(`Pay €${i.total}`,
+      `<p class="desc">${usdc ? "The supplier asked to be paid in USDC." : "The supplier gave a wallet."} The USDC amount is worth €${esc(i.total)} at the live mid rate when you press Pay, and it is fixed then. The rate is kept with the invoice.</p>
+       <label for="d-pay-in">Pay in</label><select id="d-pay-in" name="payIn">
+         <option value="EURE"${usdc ? "" : " selected"}>EURe: €${esc(i.total)}</option>
+         <option value="USDC"${usdc ? " selected" : ""}>USDC: worth €${esc(i.total)}, from USDC the account holds</option></select>`,
+      () => pay($("#d-pay-in").value), { okLabel: "Draft the payment" });
   },
   /** Open the editor on the original, to change what was wrong; its issue
    *  button then posts to …/correct (inv-issue). */

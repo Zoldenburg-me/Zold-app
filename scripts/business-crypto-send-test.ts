@@ -18,7 +18,10 @@
  *     send), and a send no longer bound to its run's line is refused;
  *   - a frozen account, a wallet with a bad checksum, USDC at the mid, review
  *     off, the invoice it pays, an expired approval, a lost claim race and an
- *     unconfirmed send each read as they should; totals keep six places.
+ *     unconfirmed send each read as they should; totals keep six places;
+ *   - a euro invoice paid in USDC, asked for by the supplier or chosen at Pay:
+ *     the amount fixed from the mid and recorded with its rate, a run edited
+ *     back to the euro figure refused, and no rate means no run.
  *
  * Offline: Monerium is a local fake, the balance, rate and screen are stubs,
  * and the Safe operation is the hardhat harness stand-in.
@@ -34,6 +37,8 @@ import express from "express";
 import { makeSoftwarePasskey } from "./_software-passkey.js";
 import { NOW, activeEurAccount, businessOrg, member } from "./_org-fixtures.js";
 process.env.CRYPTO_SEND_ENABLED = "1";
+// The mid a euro invoice paid in USDC is priced at.
+process.env.TRANSF_RATES_FIXED = JSON.stringify({ USD: 1.25, KES: 140 });
 process.env.MONERIUM_CLIENT_ID = "";
 process.env.MONERIUM_CLIENT_SECRET = "";
 // A throwaway key for this test only.
@@ -320,16 +325,16 @@ try {
   });
 
   /** A supplier's invoice through the real routes: requested, filled in with a wallet, and Pay pressed. */
-  const paidInvoice = async (currency: "EUR" | "USD", total = "10.00") => {
+  const paidInvoice = async (currency: "EUR" | "USD", total = "10.00", { asset, payIn }: { asset?: string; payIn?: string } = {}) => {
     const link = await call("POST", "/orgs/org_1/invoices", "u_owner", { currency });
     assert.equal(link.status, 201, JSON.stringify(link.data));
     const filled = await call("POST", `/invoice-links/${link.data.linkToken}/submit`, "", {
       supplier: { orgName: "Alice Claims Ltd", email: "a@studio.example", invoiceNumber: `A-${link.data.invoice.id.slice(4, 10)}` },
       lines: [{ description: "Work", quantity: "1", unitPrice: total }],
-      payTo: { kind: "wallet", chainId: 31337, address: ALICE },
+      payTo: { kind: "wallet", chainId: 31337, address: ALICE, ...(asset ? { asset } : {}) },
     });
     assert.equal(filled.status, 200, JSON.stringify(filled.data));
-    const pay = await call("POST", `/orgs/org_1/invoices/${link.data.invoice.id}/pay`, "u_owner", {});
+    const pay = await call("POST", `/orgs/org_1/invoices/${link.data.invoice.id}/pay`, "u_owner", payIn ? { payIn } : {});
     assert.equal(pay.status, 201, JSON.stringify(pay.data));
     return { inv: link.data.invoice.id as string, draft: pay.data.draft };
   };
@@ -359,6 +364,62 @@ try {
       assert.equal(after.state, ok ? "PAID" : "SUBMITTED");
       if (!ok) assert.equal(after.payment?.draftId, undefined, "free to be paid by a new run");
     }
+  });
+
+  await t("a euro invoice is paid in USDC at the mid fixed at Pay, whether the supplier asked or the payer chose", async () => {
+    for (const how of [{ asset: "USDC" }, { payIn: "USDC" }]) {
+      const { inv, draft } = await paidInvoice("EUR", "160.00", how);
+      assert.deepEqual([draft.lines[0].asset, draft.lines[0].amount], ["USDC", "200.00"], "€160 at 1.25 USD per EUR");
+      const payAs = (await store.findInvoice(inv))!.payment?.payAs;
+      assert.deepEqual([payAs?.asset, payAs?.amount, payAs?.usdPerEur, payAs?.rateProvider], ["USDC", "200.00", 1.25, "TRANSF_RATES_FIXED"]);
+      assert.equal((await approve(draft.id)).status, 200);
+      const x = await call("POST", `/orgs/org_1/drafts/${draft.id}/execute`, "u_owner");
+      assert.equal(x.status, 201, JSON.stringify(x.data));
+      assert.deepEqual([x.data.cryptoSends[0].token, x.data.cryptoSends[0].amount], ["USDC", "200"]);
+      await store.updateCryptoSend(x.data.cryptoSends[0].cryptoSendId, { state: "FAILED", error: "test" });
+      assert.equal((await syncInvoicePayment((await store.findInvoice(inv))!)).state, "SUBMITTED");
+    }
+    // The supplier asked for USDC; the payer may still pay EURe, for the euro total.
+    const eure = await paidInvoice("EUR", "160.00", { asset: "USDC", payIn: "EURE" });
+    assert.deepEqual([eure.draft.lines[0].asset, eure.draft.lines[0].amount], ["EURE", "160.00"]);
+    assert.equal((await store.findInvoice(eure.inv))!.payment?.payAs, undefined);
+    await call("POST", `/orgs/org_1/drafts/${eure.draft.id}/cancel`, "u_owner");
+  });
+
+  await t("the USDC figure is the euro total at the mid, to the cent, half up", async () => {
+    const { usdcForEur } = await import("../services/api/src/domain/invoices.js");
+    assert.deepEqual([usdcForEur("1.00", 1.005), usdcForEur("160.00", 1.1649), usdcForEur("0.10", 1.165), usdcForEur("10000.00", 1.2)], ["1.01", "186.38", "0.12", "12000.00"]);
+    assert.throws(() => usdcForEur("1.00", 0));
+  });
+
+  await t("a USDC run edited to the euro figure is refused; no rate, no run; nothing else takes another token", async () => {
+    const { inv, draft } = await paidInvoice("EUR", "160.00", { payIn: "USDC" });
+    const [l] = draft.lines;
+    for (const edit of [{ amount: "160.00" }, { asset: "EURE" }]) {
+      await call("PATCH", `/orgs/org_1/drafts/${draft.id}`, "u_owner", { lines: [{ id: l.id, contactId: l.contactId, invoiceId: l.invoiceId, destination: l.destination, asset: l.asset, amount: l.amount, ...edit }] });
+      const s = await call("POST", `/orgs/org_1/drafts/${draft.id}/submit`, "u_owner");
+      assert.equal(s.status, 422, JSON.stringify(s.data));
+      assert.match(s.data.error, /200\.00 USDC/);
+    }
+    await call("POST", `/orgs/org_1/drafts/${draft.id}/cancel`, "u_owner");
+    assert.equal((await store.findInvoice(inv))!.state, "SUBMITTED");
+    const saved = process.env.TRANSF_RATES_FIXED;
+    process.env.TRANSF_RATES_FIXED = JSON.stringify({ KES: 140 });
+    const norate = await call("POST", `/orgs/org_1/invoices/${inv}/pay`, "u_owner", { payIn: "USDC" });
+    process.env.TRANSF_RATES_FIXED = saved;
+    assert.equal(norate.status, 503, JSON.stringify(norate.data));
+    assert.equal((await store.findInvoice(inv))!.state, "SUBMITTED", "no draft made");
+    const usd = await call("POST", "/orgs/org_1/invoices", "u_owner", { currency: "USD" });
+    const bad = await call("POST", `/invoice-links/${usd.data.linkToken}/submit`, "", {
+      supplier: { orgName: "Alice Claims Ltd", email: "a@studio.example", invoiceNumber: "A-USD-EURE" },
+      lines: [{ description: "Work", quantity: "1", unitPrice: "5" }],
+      payTo: { kind: "wallet", chainId: 31337, address: ALICE, asset: "EURE" },
+    });
+    assert.equal(bad.status, 400, JSON.stringify(bad.data));
+    const usdInv = await paidInvoice("USD", "5.00");
+    await call("POST", `/orgs/org_1/drafts/${usdInv.draft.id}/cancel`, "u_owner");
+    const eureOnUsd = await call("POST", `/orgs/org_1/invoices/${usdInv.inv}/pay`, "u_owner", { payIn: "EURE" });
+    assert.equal(eureOnUsd.status, 400, JSON.stringify(eureOnUsd.data));
   });
 
   await t("an edit may not point a line at another invoice; one that drops its invoice frees it", async () => {

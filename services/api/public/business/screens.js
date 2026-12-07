@@ -338,7 +338,8 @@ const copyRow = (label, value, shown = value) => `<div><dt>${esc(label)}</dt><dd
     <button type="button" class="z-btn z-btn--secondary z-btn--sm" data-act="copy-text" data-text="${esc(value)}" data-said="${esc(label)} copied">${Z.icon("content_copy")}<span>Copy</span></button></div></dd></div>`;
 function payToHtml(p) {
   const rows = p.kind === "wallet"
-    ? [copyRow("Wallet address", p.address || ""), `<div><dt>Network</dt><dd>${esc(p.chainName || `Chain ${p.chainId}`)}</dd></div>`]
+    ? [copyRow("Wallet address", p.address || ""), `<div><dt>Network</dt><dd>${esc(p.chainName || `Chain ${p.chainId}`)}</dd></div>`,
+      ...(p.asset === "USDC" ? [`<div><dt>Paid in</dt><dd>USDC</dd></div>`] : [])]
     : [copyRow("Account holder", p.bank?.holderName || ""),
       copyRow("IBAN", p.bank?.iban || "", Z.groupIban(p.bank?.iban || "")),
       ...(p.bank?.bic ? [copyRow("BIC", p.bank.bic)] : [])];
@@ -385,6 +386,8 @@ export function invoiceDrawer(i, trigger) {
     ["Number", num || "None"],
     [out ? "Customer" : "Supplier", who],
     ["Amount", Z.formatMoney(a.value, a.currency)],
+    // What a euro invoice paid in USDC sends, and the rate fixed at Pay, for the books.
+    ...(i.payment?.payAs ? [["Paid in USDC", `${i.payment.payAs.amount} USDC at ${i.payment.payAs.usdPerEur} USD per EUR, ${i.payment.payAs.rateProvider} rate of ${day(ymd(i.payment.payAs.fixedAt))}`]] : []),
     ["Due", i.dueDate ? day(ymd(i.dueDate)) : "None"],
     ...(i.issued?.corrects ? [["Corrects", `${i.issued.corrects.number} of ${day(ymd(i.issued.corrects.issueDate))}`]] : []),
     ...(i.replacedBy ? [["Replaced by", `${i.replacedBy.number} of ${day(ymd(i.replacedBy.issueDate))}`]] : []),

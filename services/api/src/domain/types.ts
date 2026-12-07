@@ -938,6 +938,8 @@ export interface Invoice {
     /** Read-time only (ownerInvoiceView), never stored. */
     chainName?: string;
     address?: `0x${string}`;
+    /** A euro invoice the supplier wants paid to their wallet in USDC, not EURe. */
+    asset?: "USDC";
     bank?: Omit<ContactBankAccount, "id">;
   };
   /**
@@ -959,6 +961,11 @@ export interface Invoice {
     cryptoSendId?: string;
     txHash?: string;
     paidAt?: string;
+    /**
+     * A euro invoice paid in USDC: the amount fixed at Pay from the live mid,
+     * and that rate. The run sends exactly `amount`; the books read the rate here.
+     */
+    payAs?: { asset: "USDC"; amount: string; usdPerEur: number; rateAsOf: string; rateProvider: string; fixedAt: string };
     /** Set when someone marks it paid outside the platform. */
     manual?: { byMemberId: string; at: string; note?: string };
   };
