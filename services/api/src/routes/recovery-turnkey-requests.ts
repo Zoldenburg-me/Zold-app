@@ -29,6 +29,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { SECURITY } from "../config.js";
 import { store, type RecoveryRequest, type User } from "../store.js";
 import { describeError, redactedMessage } from "../http/log-cause.js";
+import { operatorLabel, requireOperator } from "../http/guards.js";
+import { mapSeq } from "../seq.js";
 import { hashSecret, presentedSecret, publicRecoveryRequest, secretMatchesHash } from "../recovery.js";
 import {
   acceptTurnkeySignature,
@@ -439,6 +441,77 @@ export function createTurnkeyRecoveryRouter({
       if (!updated) return busy();
       console.log(`RECOVERY: ${r.id} cancelled by its owner before the guardian signed`);
       res.json(publicRecoveryRequest(updated));
+    }),
+  );
+
+  // Five open requests refuse every other starter (above), so a stranger who
+  // names the account can hold every slot; the owner has lost the passkey that
+  // could cancel one. An operator clears one that has not reached the chain, as
+  // for Candide and Zoldenburg; once relayed only the owner's passkey can cancel.
+  const OPERATOR_CLEARS = ["PASSKEY_PENDING", "REVIEW_PENDING"] as const;
+  router.get(
+    "/admin/recoveries/turnkey",
+    wrap(async (req, res) => {
+      if (!requireOperator(req, res)) return;
+      const requests = await mapSeq((await store.list("recoveryRequests"))
+        .filter((r) => r.mode === "turnkey" && (OPERATOR_CLEARS as readonly string[]).includes(r.status) && Date.now() < Date.parse(r.expiresAt))
+        .sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt))
+        .slice(0, 200), async (r) => ({
+          id: r.id,
+          email: (await store.findUser(r.userId))?.email ?? null,
+          safeAddress: r.safeAddress,
+          status: r.status,
+          requestedAt: r.requestedAt,
+          expiresAt: r.expiresAt,
+        }));
+      res.json({ requests });
+    }),
+  );
+
+  router.post(
+    "/admin/recoveries/turnkey/:id/reject",
+    wrap(async (req, res) => {
+      if (!requireOperator(req, res)) return;
+      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
+      const seen = await store.findRecoveryRequest(req.params.id);
+      if (!seen || seen.mode !== "turnkey") return res.status(404).json({ error: "recovery not found" });
+      // As the owner's cancel: not while its signature is relayed, and a relay
+      // that landed but was never recorded leaves the recovery on chain with the
+      // row back at REVIEW_PENDING. Ask the module first; no answer, no cancel.
+      if (isBeingSigned(seen)) return res.status(409).json({ error: "this recovery is being approved right now — look again in a moment", code: "BEING_SIGNED" });
+      if (seen.status === "REVIEW_PENDING" && seen.turnkey?.newOwners?.length) {
+        let synced: RecoveryRequest;
+        try {
+          synced = await syncTurnkeyFromChain(seen, chain);
+        } catch (err) {
+          return fail(res, err);
+        }
+        if (synced.status !== "REVIEW_PENDING") {
+          return res.status(409).json({ error: `recovery is ${synced.status} — once on chain only the owner's passkey can cancel it`, code: "NOT_CANCELABLE" });
+        }
+      }
+      const out = await store.tx(async () => {
+        const found = await store.findRecoveryRequest(req.params.id);
+        if (!found || found.mode !== "turnkey") return { status: 404, body: { error: "recovery not found" } };
+        // Read again under the user's row, the lock every writer of the request takes.
+        await store.lockUser(found.userId);
+        const r = (await store.findRecoveryRequest(found.id))!;
+        if (!(OPERATOR_CLEARS as readonly string[]).includes(r.status)) {
+          return { status: 409, body: { error: `recovery is ${r.status} — once relayed only the owner's passkey can cancel it` } };
+        }
+        if (!reason) return { status: 400, body: { error: "give a reason — the person sees it" } };
+        const updated = await store.updateRecoveryRequestFrom(r.id, OPERATOR_CLEARS, {
+          status: "CANCELED",
+          canceledAt: new Date().toISOString(),
+          cancelReason: reason,
+          reviewedBy: operatorLabel(req),
+        });
+        return updated ? { updated } : { status: 409, body: { error: "recovery moved on — reload" } };
+      });
+      const { updated } = out;
+      if (!updated) return res.status(out.status!).json(out.body);
+      console.log(`RECOVERY: ${updated.id} rejected by ${operatorLabel(req)}`);
+      res.json({ id: updated.id, status: updated.status, cancelReason: updated.cancelReason });
     }),
   );
 

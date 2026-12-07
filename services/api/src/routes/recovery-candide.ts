@@ -84,9 +84,10 @@ export interface CandideRecoveryDeps {
 }
 
 const CEREMONY_TTL_MS = 5 * 60_000;
-/** How long a request waits for its new passkey. While it is open nobody
- *  else can start one, so a stranger's start blocks the owner this long at
- *  most; the new passkey extends it to RECOVERY.requestTtlHours. */
+/** How long a request waits for its new passkey; the passkey extends it to
+ *  RECOVERY.requestTtlHours. While it is open nobody else can start one. A
+ *  stranger who registers their own passkey on theirs holds it the full
+ *  lifetime: the way out is an operator reject (/admin/recoveries/candide). */
 const PASSKEY_STEP_TTL_MS = 3600_000;
 const OTP_MAX_ATTEMPTS = 5;
 

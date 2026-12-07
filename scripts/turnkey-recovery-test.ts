@@ -39,6 +39,7 @@ import { filterSeq } from "../services/api/src/seq.js";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const { createTurnkeyRecoveryRouter } = await import("../services/api/src/routes/recovery-turnkey-requests.js");
+const { setOperator } = await import("../services/api/src/operators/principal.js");
 const { sweepTurnkeyRecoveries } = await import("../services/api/src/recovery/turnkey-recovery.js");
 const { recoveryTypedData, recoveryDigest } = await import("../services/api/src/recovery/zoldenburg-guardian.js");
 const { publicRecoveryRequest } = await import("../services/api/src/recovery.js");
@@ -127,6 +128,8 @@ const turnkey = () => ({
     return { id: activityId, status: "ACTIVITY_STATUS_COMPLETED" };
   },
 });
+// Stands in for the operator gate server.ts mounts on /api/admin.
+app.use((req, _res, next) => { if (req.get("x-test-operator")) setOperator(req, { id: "op_1", name: "Op", sessionId: "s_1" }); next(); });
 app.use("/api", createTurnkeyRecoveryRouter({ requireUserSession, enabled: () => switchOn, chain, ownerAlerted, turnkey }));
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(500).json({ error: String(err?.message ?? err) }));
 const server = app.listen(0, "127.0.0.1");
@@ -521,6 +524,31 @@ try {
     assert.equal(next.status, 201, JSON.stringify(next.body));
   });
 
+  await check("an operator clears a stranger's request that holds a slot; nobody else can", async () => {
+    for (const r of (await waitingFor("u_none"))) await store.updateRecoveryRequest(r.id, { status: "EXPIRED" });
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) ids.push((await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" })).body.id);
+    assert.equal((await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" })).status, 429, "the owner is locked out");
+    const op = { "x-test-operator": "1" };
+    assert.equal((await call("GET", "/admin/recoveries/turnkey")).status, 401, "operators only");
+    assert.equal((await call("POST", `/admin/recoveries/turnkey/${ids[0]}/reject`, { reason: "not the owner" })).status, 401);
+    const list = await call("GET", "/admin/recoveries/turnkey", undefined, op);
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    assert.ok(ids.every((id) => list.body.requests.some((r: any) => r.id === id)));
+    assert.ok(!JSON.stringify(list.body).includes("accessHash"));
+    assert.equal((await call("POST", `/admin/recoveries/turnkey/${ids[0]}/reject`, {}, op)).status, 400, "a reason is required");
+    const rejected = await call("POST", `/admin/recoveries/turnkey/${ids[0]}/reject`, { reason: "not the owner" }, op);
+    assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
+    const stored = (await store.findRecoveryRequest(ids[0]))!;
+    assert.equal(stored.status, "CANCELED");
+    assert.equal(stored.reviewedBy, "operator:op_1");
+    assert.equal((await call("POST", `/admin/recoveries/turnkey/${ids[0]}/reject`, { reason: "again" }, op)).status, 409, "once");
+    assert.equal((await call("POST", "/admin/recoveries/turnkey/no-such-id/reject", { reason: "x" }, op)).status, 404);
+    const owner = await call("POST", "/recovery/turnkey/requests", { email: "u_none@example.com" });
+    assert.equal(owner.status, 201, "the freed slot lets the owner start");
+    for (const r of (await waitingFor("u_none"))) await store.updateRecoveryRequest(r.id, { status: "EXPIRED" });
+  });
+
   await check("a stranger's starts never expire the owner's request; with every slot taken, starts are refused", async () => {
     for (const r of (await waitingFor("u_none"))) await store.updateRecoveryRequest(r.id, { status: "EXPIRED" });
     const register = async (start: any, label: string) => {
@@ -661,6 +689,38 @@ try {
       const r = await ownerCancel(id);
       assert.equal(r.status, 503, JSON.stringify(r.body));
       assert.equal(r.body.code, "UNAVAILABLE");
+      assert.equal((await store.findRecoveryRequest(id))!.status, "REVIEW_PENDING");
+    } finally {
+      chain.readState = realRead;
+      chainState.pending = pendingBefore;
+      await store.updateRecoveryRequest(id, { status: "CANCELED" });
+    }
+  });
+
+  const operatorReject = (id: string) => call("POST", `/admin/recoveries/turnkey/${id}/reject`, { reason: "not the owner" }, { "x-test-operator": "1" });
+
+  await check("an operator cannot reject a request whose recovery is on chain; the row moves to the grace period", async () => {
+    const pendingBefore = chainState.pending;
+    const { id } = await landedUnrecorded("turnkey-recovery-reject-onchain");
+    try {
+      const r = await operatorReject(id);
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      assert.equal(r.body.code, "NOT_CANCELABLE");
+      assert.equal((await store.findRecoveryRequest(id))!.status, "GRACE_PERIOD");
+    } finally {
+      chainState.pending = pendingBefore;
+      await store.updateRecoveryRequest(id, { status: "CANCELED" });
+    }
+  });
+
+  await check("an operator's reject refuses when the module cannot be read, and leaves the request as it was", async () => {
+    const pendingBefore = chainState.pending;
+    const { id } = await landedUnrecorded("turnkey-recovery-reject-unread");
+    const realRead = chain.readState;
+    chain.readState = async () => { throw new Error("rpc down"); };
+    try {
+      const r = await operatorReject(id);
+      assert.equal(r.status, 503, JSON.stringify(r.body));
       assert.equal((await store.findRecoveryRequest(id))!.status, "REVIEW_PENDING");
     } finally {
       chain.readState = realRead;
