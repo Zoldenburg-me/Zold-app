@@ -10,13 +10,23 @@
  * retried automatically.
  */
 import type { CompanyBankPayout, CompanyPayoutState } from "./types.js";
-import { moneriumOrderProcessed } from "./monerium-order.js";
+import { moneriumOrderProcessed, redeemMemoDiffers, redeemOrderDiffers } from "./monerium-order.js";
+import { moneriumAmountString } from "../sepa.js";
 
 /** What Monerium's order state means for a payout. */
 export function payoutStateOf(providerState: string | undefined): CompanyPayoutState {
   if (moneriumOrderProcessed(providerState)) return "sent";
   if (providerState === "rejected" || providerState === "failed" || providerState === "cancelled") return "failed";
   return "pending";
+}
+
+/** Which field of Monerium's `order` differs from the redeem payout `p` signed,
+ *  or undefined when it is that order. */
+export function payoutOrderDiffers(p: CompanyBankPayout, order: any, chain: string): string | undefined {
+  if (order?.id !== p.orderId) return "order id";
+  if (order.chain !== chain) return "chain";
+  return redeemOrderDiffers(order, { amount: moneriumAmountString(p.amountEur), iban: p.recipientIban }, p.safeAddress)
+    ?? redeemMemoDiffers(order, p.memo);
 }
 
 /** A payout as a member sees it. The signed message stays server-side: it is

@@ -383,7 +383,9 @@ await check("prepare checks the Safe still holds the USDC before taking a quote,
 
 await check("switching auto-convert off turns waiting deposits into held ones, and on leaves held ones alone", () => {
   const route = srv.slice(srv.indexOf('"/users/:id/auto-convert"'));
-  assert.match(route.slice(0, 2500), /if \(!enabled\)[\s\S]{0,300}holding === "awaiting_approval"[\s\S]{0,200}holding: "held"/);
+  assert.match(route.slice(0, 2500), /if \(!enabled\)[\s\S]{0,300}holding === "awaiting_approval"[\s\S]{0,400}holding: "held"/);
+  // Decided on the locked row: a conversion that finished since the list is not moved back.
+  assert.match(route.slice(0, 2500), /patchCryptoDeposit\(d\.id, \(r\) => \(r\.holding === "awaiting_approval" \? \{ holding: "held", reason: undefined \} : null\)\)/);
 });
 
 await check("the poller's sweep only settles unsettled rows; it never re-runs held ones", () => {

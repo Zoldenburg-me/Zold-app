@@ -493,6 +493,22 @@ try {
     await store.updateTransfer("t_review2", { state: "PAID" });
     assert.equal((await store.findTransfer("t_review2"))!.state, "FAILED");
   });
+  await check("the stranded sweep decides on the row as it is now, not the copy it listed", async () => {
+    const { sweepStrandedTransfers } = await import("../services/api/src/orchestrator.js");
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    await row("t_moved", "CREATED");
+    const listed = { ...(await store.findTransfer("t_moved"))!, auth: { authorizedAt: old }, updatedAt: old };
+    // The execution finished after the sweep listed it.
+    await store.updateTransfer("t_moved", { state: "PAYOUT_SUBMITTED" });
+    const list = store.list.bind(store);
+    (store as any).list = async (kind: string) => (kind === "transfers" ? [listed] : list(kind as any));
+    try {
+      await sweepStrandedTransfers();
+    } finally {
+      (store as any).list = list;
+    }
+    assert.equal((await store.findTransfer("t_moved"))!.state, "PAYOUT_SUBMITTED", "a stale CREATED copy does not send it to review");
+  });
 } finally {
   globalThis.fetch = realFetch;
   server.close();

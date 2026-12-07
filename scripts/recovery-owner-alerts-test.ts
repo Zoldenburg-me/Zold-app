@@ -103,6 +103,7 @@ console.log("recovery owner alerts");
 await mkUser("anna", "anna@example.com");
 await mkUser("ben", "ben@example.com");
 await mkUser("cleo", "cleo@example.com");
+await mkUser("dora", "dora@example.com");
 
 let annaAsked = "";
 await t("an open request: the owner gets one 'asked' mail, and a second sweep sends nothing", async () => {
@@ -166,6 +167,22 @@ await t("a stranger restarting a recovery again and again: one 'asked' mail per 
   await sweepOwnerAlerts(at(8 + OWNER_ALERTS.askedWindowMs / 60_000 + 1));
   assert.equal(inbox.length, before + 2);
   assert.ok((await alerts(later)).requested);
+});
+
+await t("restarts every 5h do not slide the window: a request past 6h from the last real mail is mailed", async () => {
+  const before = inbox.length;
+  const H = 60; // minutes
+  const base = 1000 * H;
+  await mkReq("dora", "PASSKEY_PENDING", { expiresAt: at(base + 30 * H).toISOString() });
+  await sweepOwnerAlerts(at(base));
+  assert.equal(inbox.length, before + 1, "the first request is mailed");
+  await mkReq("dora", "PASSKEY_PENDING", { expiresAt: at(base + 30 * H).toISOString() });
+  await sweepOwnerAlerts(at(base + 5 * H));
+  assert.equal(inbox.length, before + 1, "covered by the mail 5h ago");
+  const third = await mkReq("dora", "PASSKEY_PENDING", { expiresAt: at(base + 30 * H).toISOString() });
+  await sweepOwnerAlerts(at(base + 10 * H));
+  assert.equal(inbox.length, before + 2, "10h after the only mail: a new one goes out");
+  assert.ok((await alerts(third)).requested);
 });
 
 await t("the grace mail is never held back by the window", async () => {

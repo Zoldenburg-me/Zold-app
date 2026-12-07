@@ -34,6 +34,7 @@ import { orgEntity } from "../domain/org-entity.js";
 import { companyEurAccount } from "../domain/org-monerium-iban.js";
 import type { Organisation } from "../domain/types.js";
 import { companyMoneriumClient, recheckCompanyIbans, type CompanyMonerium } from "../routes/business/org-monerium-iban.js";
+import { reconcilePendingPayouts } from "../routes/business/org-monerium-payouts.js";
 
 /**
  * The bank facts of a processed issue order on our chain, for the statement
@@ -939,6 +940,19 @@ export function startDepositPoller() {
       await recheckCompanyIbans();
     } catch (err: any) {
       console.error(`monerium poll failed: ${moneriumFailureReason(err)}`);
+    }
+    // A company payout moves on without anyone opening its list: outside the
+    // try above, so a failing user step does not hold it, and per company.
+    try {
+      for (const { org } of (await companiesWithOwnKeys())) {
+        try {
+          await reconcilePendingPayouts(org);
+        } catch (err: any) {
+          console.error(`monerium poll: company payouts of ${org.id} not read: ${moneriumFailureReason(err)}`);
+        }
+      }
+    } catch (err: any) {
+      console.error(`monerium poll: company payouts not read: ${moneriumFailureReason(err)}`);
     } finally {
       busy = false;
     }

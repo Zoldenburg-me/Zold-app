@@ -24,7 +24,7 @@ import { freePort } from "./_free-port.js";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { operatorKit, type OperatorKit } from "./_operator.js";
@@ -565,6 +565,24 @@ try {
     secret = r.data.recoverySecret;
   });
 
+  await t("a second caller naming the email never gets the first request's id, and cannot replace it while it is open", async () => {
+    const other = await call("/api/recovery/candide", { email: EMAIL }, undefined, "");
+    assert.equal(other.status, 409, JSON.stringify(other.data));
+    assert.equal(other.data.code, "RECOVERY_IN_PROGRESS");
+    assert.ok(!other.data.recoverySecret, "no request of their own either");
+    assert.ok(!other.text.includes(recovery.id), "the first request's id is not disclosed");
+    // One without the secret cannot register a passkey on the owner's request.
+    const hijack = await rc(recovery.submitTo, newPasskey.register(recovery.registerChallenge), undefined, randomBytes(32).toString("base64url"));
+    assert.equal(hijack.status, 404, JSON.stringify(hijack.data));
+    // The block lasts an hour at most: a request with no new passkey expires
+    // then, and the passkey extends it to the full lifetime. Not exposed on the
+    // API and not waitable here, so read from the route.
+    const route = readFileSync(path.join(ROOT, "services/api/src/routes/recovery-candide.ts"), "utf8");
+    assert.match(route, /const PASSKEY_STEP_TTL_MS = 3600_000;/);
+    assert.match(route, /expiresAt: new Date\(now\.getTime\(\) \+ Math\.min\(PASSKEY_STEP_TTL_MS,/);
+    assert.match(route, /status: "OTP_PENDING",\n\s+expiresAt: new Date\(Date\.parse\(current\.requestedAt\) \+ RECOVERY\.requestTtlHours/);
+  });
+
   await t("the starting browser resumes its own request with its secret; no second secret is issued", async () => {
     const r = await call("/api/recovery/candide", { email: EMAIL, recoverySecret: secret }, undefined, "");
     assert.equal(r.status, 200, JSON.stringify(r.data));
@@ -580,27 +598,6 @@ try {
     const ok = await rc(`/api/recovery/candide/${recovery.id}`);
     assert.equal(ok.status, 200, JSON.stringify(ok.data));
     assert.ok(!ok.text.includes("accessHash"));
-  });
-
-  await t("a second caller naming the email never gets the first request's id; they get their own, and the first is superseded", async () => {
-    const other = await call("/api/recovery/candide", { email: EMAIL }, undefined, "");
-    assert.equal(other.status, 201, JSON.stringify(other.data));
-    assert.notEqual(other.data.id, recovery.id);
-    assert.ok(!other.text.includes(recovery.id), "the first request's id is not disclosed");
-    assert.ok(other.data.recoverySecret && other.data.recoverySecret !== secret);
-    // The superseded request is dead: its own passkey step refuses.
-    const stale = await rc(recovery.submitTo, newPasskey.register(recovery.registerChallenge));
-    assert.equal(stale.status, 409, JSON.stringify(stale.data));
-    assert.equal(stale.data.status, "CANCELED");
-    // The one without its secret cannot register a passkey on the new request either.
-    const hijack = await rc(other.data.submitTo, newPasskey.register(other.data.registerChallenge), undefined, secret);
-    assert.equal(hijack.status, 404, JSON.stringify(hijack.data));
-    recovery = other.data;
-    secret = other.data.recoverySecret;
-    // The hijack attempt consumed nothing: resume re-issues a register challenge.
-    const resumed = await call("/api/recovery/candide", { email: EMAIL, recoverySecret: secret }, undefined, "");
-    assert.equal(resumed.status, 200, JSON.stringify(resumed.data));
-    recovery = { ...recovery, ...resumed.data };
   });
 
   let pendingFirst: Awaited<ReturnType<typeof rc>> | undefined;

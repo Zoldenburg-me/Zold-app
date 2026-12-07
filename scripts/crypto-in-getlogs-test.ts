@@ -272,5 +272,12 @@ await check("caught up, a tick reads one window and the head once", async () => 
   }
 });
 
+await check("off hardhat the scan stops at Base's safe block, never the 2-block head", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../services/api/src/adapters/crypto-deposits.ts", import.meta.url), "utf8");
+  const scan = src.slice(src.indexOf("async function scanCryptoDeposits"));
+  assert.match(scan.slice(0, 900), /if \(!IS_LOCAL_CHAIN\) \{\n\s+const l1Safe = \(await publicClient\.getBlock\(\{ blockTag: "safe" \}\)\)\.number;\n\s+if \(l1Safe < safeHead\) safeHead = l1Safe;/);
+});
+
 console.log(`\n${passed} passed, 0 failed`);
 process.exit(0);

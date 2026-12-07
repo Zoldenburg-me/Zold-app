@@ -81,8 +81,11 @@ export async function sweepOwnerAlerts(now = new Date(), { mailOn = mailAvailabl
     const kind = due(r, now);
     if (!kind) continue;
     const at = now.toISOString();
-    if (kind === "requested" && now.getTime() - (await lastAsked(r.userId)) < OWNER_ALERTS.askedWindowMs) {
-      await mark(r, { requested: at });
+    const last = kind === "requested" ? await lastAsked(r.userId) : 0;
+    if (kind === "requested" && now.getTime() - last < OWNER_ALERTS.askedWindowMs) {
+      // Covered by the mail actually sent: marking `now` would slide the
+      // window forward on every restart, and no mail would ever go out again.
+      await mark(r, { requested: new Date(last).toISOString() });
       continue;
     }
     const email = (await store.findUser(r.userId))?.email;

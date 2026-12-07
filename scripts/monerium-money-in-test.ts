@@ -1370,6 +1370,22 @@ await check("disconnected while the refresh was in flight: the late answer does 
   assert.equal((await oauthUser()).monerium, undefined);
 });
 
+await check("a stale copy of the user, used again after it refreshed, never presents the spent refresh token", async () => {
+  await store.updateUser("u_oauth", {
+    monerium: {
+      connectedAt: now, method: "oauth", profileId: "profile-oauth",
+      accessTokenEnc: SECRETS.moneriumAccessToken.seal("u_oauth", "at-old"),
+      refreshTokenEnc: SECRETS.moneriumRefreshToken.seal("u_oauth", stub.refresh.current),
+      expiresAt: past(),
+    } as any,
+  });
+  const stale = await oauthUser();
+  const spent = stub.refresh.spentPresented;
+  const first = await moneriumAccessToken(stale);
+  assert.equal(await moneriumAccessToken(stale), first, "the stored token is reused, no second grant");
+  assert.equal(stub.refresh.spentPresented, spent);
+});
+
 hookServer.close();
 monerium.close();
 console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);
