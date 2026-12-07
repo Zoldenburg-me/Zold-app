@@ -598,6 +598,9 @@ export interface PublicPaymentRequest {
   amountEur?: number;
   paidEur: number;
   outstandingEur?: number;
+  /** Open with nothing left to pay: payments it holds are still settling. No
+   *  way to pay is offered, so nobody pays twice. */
+  settling?: boolean;
   currency: "EUR";
   description?: string;
   test?: boolean;
@@ -669,7 +672,8 @@ export function publicPaymentRequest(
   // A company link shows nothing of the member who made it.
   const page = r.accountId ? undefined : user.paymentPage;
   const methods: PublicPaymentRequest["methods"] = {};
-  if (r.methods.includes("crypto") && page?.depositAddress && ctx.cryptoLive === true) {
+  const settling = state === "OPEN" && outstandingEur(r) === 0;
+  if (!settling && r.methods.includes("crypto") && page?.depositAddress && ctx.cryptoLive === true) {
     const q = ctx.quote;
     methods.crypto = {
       chainId: ctx.chainId,
@@ -687,7 +691,7 @@ export function publicPaymentRequest(
   }
   const bic = reportedBic(user);
   const bank = r.accountId ? ctx.companyBank : user.iban ? { iban: user.iban, ...(bic ? { bic } : {}), holder: ctx.payeeName ?? user.name } : undefined;
-  if (r.methods.includes("bank") && bank) {
+  if (!settling && r.methods.includes("bank") && bank) {
     methods.bank = {
       iban: bank.iban,
       ...(bank.bic ? { bic: bank.bic } : {}),
@@ -703,6 +707,7 @@ export function publicPaymentRequest(
     ...(ctx.payeeName ? { displayName: ctx.payeeName } : shownName ? { displayName: shownName } : {}),
     state,
     ...(r.amountEur !== undefined ? { amountEur: r.amountEur, outstandingEur: outstandingEur(r) } : {}),
+    ...(settling ? { settling: true } : {}),
     paidEur: paid,
     currency: "EUR",
     ...(r.description ? { description: r.description } : {}),

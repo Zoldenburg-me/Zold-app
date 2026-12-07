@@ -669,6 +669,11 @@ try {
   await routes.attributeMoneriumOrderToInvoice({ ...sepaOrder, id: "ord-direct-covered", amount: "20.00", memo: "RE-2026-0781" } as any);
   const cov = (await store.findPaymentRequest(covLink.id))!;
   check("a link whose unsettled deposit covers the rest asks for nothing more", cov.state === "OPEN" && cov.amountEur === 30, JSON.stringify({ amountEur: cov.amountEur, state: cov.state }));
+  const settlingPage = await call("GET", `/api/pay/${covLink.handle}/${covLink.code}`);
+  check("its public page reads settling and offers no way to pay, so nobody pays twice",
+    settlingPage.status === 200 && settlingPage.body.settling === true && settlingPage.body.outstandingEur === 0 && !settlingPage.body.methods.bank && !settlingPage.body.methods.crypto,
+    JSON.stringify({ status: settlingPage.status, settling: settlingPage.body.settling, methods: settlingPage.body.methods }));
+  check("and it has no bank QR", (await call("GET", `/api/pay/${covLink.handle}/${covLink.code}/sepa-qr.svg`)).status === 404);
   // A crash after the invoice write left the link behind: seeing the payment again repairs it.
   await store.updatePaymentRequestFrom(covLink.id, ["OPEN"], { amountEur: 50 });
   const booked = (await store.findInvoice(covered))!.settlements![0];

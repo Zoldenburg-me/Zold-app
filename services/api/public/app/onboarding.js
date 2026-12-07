@@ -2482,6 +2482,7 @@ async function handlePayDeepLink() {
   if (!handle || !code) return;
   try {
     const p = await api(`/api/pay/${encodeURIComponent(handle)}/${encodeURIComponent(code)}`);
+    if (p.settling) return errShow("link", { title: "Nothing left to pay", sub: "This link has received everything it asks for. The last payment is still being confirmed." });
     const b = p.methods?.bank;
     if (!b) {
       return errShow("link", { title: "This link can’t be paid from Zold", sub: `It takes digital dollars (${usdSym()}) only. Open it in a crypto wallet instead.` });
