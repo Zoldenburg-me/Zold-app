@@ -15,6 +15,8 @@
  *     invalidated), and the daily cap (keyed per org Safe) is given back on
  *     each of those ends and kept when executed;
  *   - a payee edit after queueing invalidates the op at the first signature;
+ *   - a run paying a euro invoice in USDC: a mid moved past the quote binding
+ *     since Pay invalidates the op at the signature; no rate refuses only it;
  *   - an org Safe not deployed refuses before anything is created;
  *   - the personal route refuses a company Safe, and the company send is not
  *     signed at /crypto-sends/:id/authorize;
@@ -129,6 +131,8 @@ const prepareOrg = async (plan: any, _txs: any, signers: any[]) => {
 };
 const keyOf = (p: string) => `${BigInt(hex(keys[p].jwk.x!))}:${BigInt(hex(keys[p].jwk.y!))}`;
 const sanctioned = new Set<string>();
+/** The live mid the signature re-check reads; null means no rate. */
+let liveMid: number | null = 1.25;
 const stubs = {
   resolveName: async () => ({ ok: false as const, status: 400 as const, code: "BAD_NAME" as const, error: "no names here" }),
   balanceOf: async () => 1_000_000n * 10n ** 18n,
@@ -147,7 +151,7 @@ const noSepa = async () => { throw new Error("a wallet run builds no SEPA transf
 const failPersonal = createCryptoSendPreparer({ ...stubs, prepare: async () => { throw new Error("a company run never prepares a personal op"); } });
 app.use("/api/orgs", createDraftRoutes(deps, noSepa as any, async () => ({ safeBalanceEur: 1000 }) as any, failPersonal,
   createCompanyCryptoSendPreparer({ ...stubs, orgSafeReader: fakeChain, prepareOrg })));
-app.use("/api/orgs", createSafeOpRoutes(deps, fakeChain as any, (op) => companySendSignRefusal(op, stubs.screen as any)));
+app.use("/api/orgs", createSafeOpRoutes(deps, fakeChain as any, (op) => companySendSignRefusal(op, stubs.screen as any, async () => { if (liveMid === null) throw new Error("no rate"); return liveMid; })));
 app.use("/api", createCryptoSendsRouter({
   requireUserSession: async (req, res, userId) => (who(req) === userId ? { id: "s" } : (res.status(403).json({ error: "not yours" }), undefined)),
   ...stubs,
@@ -347,6 +351,49 @@ try {
       assert.equal(chain.relays.length, 0, "nothing relayed");
     } finally {
       await store.updateContact("c_w", { wallets: [{ id: "cw_1", chainId: 31337, address: ALICE as `0x${string}` }] });
+    }
+  });
+
+  await check("a run paying a euro invoice in USDC is refused at the signature once the mid moved past the binding", async () => {
+    // The invoice's USDC amount was fixed at 1.25 USD per EUR; the run is tied to it after queueing.
+    const tie = async (draftId: string) => {
+      const draft = (await store.findDraft(draftId))!;
+      const inv = `inv_${randomBytes(4).toString("hex")}`;
+      await store.addInvoice({ id: inv, orgId: "org_1", state: "PAYING", lines: [], currency: "EUR", total: "8.00", createdByMemberId: "m_payer", createdAt: now, updatedAt: now,
+        payTo: { kind: "wallet", chainId: 31337, address: ALICE },
+        payment: { draftId, payAs: { asset: "USDC", amount: "10.00", usdPerEur: 1.25, rateAsOf: "t", rateProvider: "test", fixedAt: now } } } as any);
+      await store.updateDraft(draftId, { lines: draft.lines.map((l) => ({ ...l, invoiceId: inv })) });
+    };
+    await reset();
+    chain.nonce = 2n;
+    const a = await queued();
+    await tie(a.draftId);
+    try {
+      liveMid = null;
+      const none = await sign("anna", a.op.id);
+      assert.equal(none.status, 503, JSON.stringify(none.data));
+      assert.equal((await store.findSafeOp(a.op.id))!.state, "PENDING", "no rate refuses this signature only");
+      liveMid = 1.27; // 160 bps from 1.25
+      const moved = await sign("anna", a.op.id);
+      assert.equal(moved.status, 409, JSON.stringify(moved.data));
+      assert.equal(moved.data.code, "INVOICE_RATE_MOVED");
+      assert.equal((await store.findSafeOp(a.op.id))!.state, "INVALIDATED");
+      assert.equal((await live(a.send.cryptoSendId)).state, "FAILED");
+      assert.equal(chain.relays.length, 0, "nothing relayed");
+    } finally {
+      liveMid = 1.25;
+    }
+    await reset();
+    chain.nonce = 3n;
+    const b = await queued();
+    await tie(b.draftId);
+    liveMid = 1.2510; // 8 bps: inside the binding
+    try {
+      const ok = await sign("anna", b.op.id);
+      assert.equal(ok.status, 201, JSON.stringify(ok.data));
+      assert.equal(chain.relays.length, 1, "relayed");
+    } finally {
+      liveMid = 1.25;
     }
   });
 

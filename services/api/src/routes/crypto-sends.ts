@@ -22,6 +22,7 @@ import { formatUnits, getAddress, isAddress, parseUnits } from "viem";
 import { CHAIN_ID, cryptoSendEnabled, ENS_GATEWAY, FX, SECURITY } from "../config.js";
 import { addrs, publicClient } from "../chain.js";
 import { eurPer } from "../rates.js";
+import { rateDriftBps } from "../domain/invoices.js";
 import { testUsdc, usdToken } from "../usd-token.js";
 import { safeDebitBlocker, safeFundedEurToday } from "../orchestrator.js";
 import { store, type CryptoSend, type PendingSafeOp, type User } from "../store.js";
@@ -447,9 +448,15 @@ type SignRefusal = { status: number; code: string; error: string; invalidate?: s
  * send must still pay what its line says to a payee that has not changed,
  * from the org Safe, with the feature still on. A refusal that can never
  * pass invalidates the op, and with it the send; a screen that does not
- * answer refuses this signature only.
+ * answer refuses this signature only. A USDC amount fixed at Pay on the
+ * invoice the run pays (payment.payAs) must still be within
+ * FX.QUOTE_BINDING_BPS of the live mid (`usdPerEur`), as at execute.
  */
-export async function companySendSignRefusal(op: PendingSafeOp, screen: (a: `0x${string}`) => Promise<boolean> = isSanctioned): Promise<SignRefusal | undefined> {
+export async function companySendSignRefusal(
+  op: PendingSafeOp,
+  screen: (a: `0x${string}`) => Promise<boolean> = isSanctioned,
+  usdPerEur: () => Promise<number> = () => eurPer("USD"),
+): Promise<SignRefusal | undefined> {
   if (op.kind !== "crypto-send") return undefined;
   const send = (await store.list("cryptoSends")).find((s) => s.safeOpId === op.id);
   if (!send || send.orgId !== op.orgId) {
@@ -463,6 +470,27 @@ export async function companySendSignRefusal(op: PendingSafeOp, screen: (a: `0x$
   } catch (err) {
     console.error(`crypto send ${send.id}: screening failed: ${describeCause(err)}`);
     return { status: 503, code: "SCREENING_UNAVAILABLE", error: SCREENING_DOWN_ERROR };
+  }
+  // The op may wait 72 hours for its owners: the rate fixed at Pay is checked
+  // again at each signature, not only when the run was executed.
+  const invoiceId = send.draftId ? (await store.findDraft(send.draftId))?.lines.find((l) => l.invoiceId)?.invoiceId : undefined;
+  const payAs = invoiceId ? (await store.findInvoice(invoiceId))?.payment?.payAs : undefined;
+  if (payAs) {
+    let live: number | undefined;
+    try {
+      live = await usdPerEur();
+    } catch (err) {
+      console.error(`crypto send ${send.id}: no EUR/USD rate: ${describeCause(err)}`);
+    }
+    if (!live) return { status: 503, code: "NO_RATE", error: "No live EUR/USD rate to check this payment's USDC amount against. Try signing again shortly." };
+    const drift = rateDriftBps(live, payAs.usdPerEur);
+    if (drift > FX.QUOTE_BINDING_BPS) {
+      return {
+        status: 409, code: "INVOICE_RATE_MOVED",
+        error: `The EUR/USD rate has moved ${drift} bps since Pay fixed ${payAs.amount} USDC (the limit is ${FX.QUOTE_BINDING_BPS}). Nothing was sent; press Pay on the invoice again.`,
+        invalidate: "the EUR/USD rate moved past the quote binding",
+      };
+    }
   }
   // Read with nothing awaited from here to the answer.
   const org = await store.findOrganisation(op.orgId);
