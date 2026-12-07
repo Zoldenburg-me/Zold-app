@@ -638,6 +638,46 @@ try {
     partlyInv.state === "SUBMITTED" && (partlyInv.settlements ?? []).length === 1, JSON.stringify({ state: partlyInv.state }));
   check("but an invoice with any payment on it cannot be deleted",
     (() => { try { invDomain.assertDeletable(partlyInv); return false; } catch { return true; } })());
+  // A link made after part of it was paid asks only for the rest.
+  const restLink = await routes.createPaymentRequest(miriam, { methods: ["bank", "crypto"], expiresAt: new Date(Date.now() + 3_600_000).toISOString(), invoiceId: partly }, { kind: "app" } as any, orgId);
+  check("a link raised for a part-paid invoice asks only for what it still owes", restLink.amountEur === 25, String(restLink.amountEur));
+  // The rest arrives as a deposit, not through the link: the invoice closes and so does its link.
+  const restPaid = { ref: "deposit:rest-0778", method: "crypto", depositId: "rest-0778", amountEur: 25, at: new Date().toISOString() } as any;
+  await routes.settleLiveInvoice(partly, invDomain.settlementRef(restPaid), (row) => invDomain.settlementUpdate(row, restPaid), true);
+  check("an invoice paid in crypto outside its link closes the link too",
+    (await store.findInvoice(partly))!.state === "PAID" && (await store.findPaymentRequest(restLink.id))!.state === "PAID",
+    JSON.stringify({ invoice: (await store.findInvoice(partly))!.state, link: (await store.findPaymentRequest(restLink.id))!.state }));
+  // A link open from the start: a credit quoting the number lowers what the link asks.
+  const linkFirst = await mkInvoice({}, issuedSnapshot(5000, { number: "RE-2026-0779" }));
+  const fullLink = await routes.createPaymentRequest(miriam, { methods: ["bank"], expiresAt: new Date(Date.now() + 3_600_000).toISOString(), invoiceId: linkFirst }, { kind: "app" } as any, orgId);
+  await routes.attributeMoneriumOrderToInvoice({ ...sepaOrder, id: "ord-direct-linkfirst", amount: "20.00", memo: "RE-2026-0779" } as any);
+  const lowered = (await store.findPaymentRequest(fullLink.id))!;
+  check("a credit paid by invoice number lowers what its open link asks for", fullLink.amountEur === 50 && lowered.state === "OPEN" && lowered.amountEur === 30,
+    JSON.stringify({ before: fullLink.amountEur, after: lowered.amountEur, state: lowered.state }));
+  // A deposit on the link that has not settled on the invoice yet is not counted twice.
+  const midway = await mkInvoice({}, issuedSnapshot(5000, { number: "RE-2026-0780" }));
+  const midLink = await routes.createPaymentRequest(miriam, { methods: ["bank"], expiresAt: new Date(Date.now() + 3_600_000).toISOString(), invoiceId: midway }, { kind: "app" } as any, orgId);
+  await store.recordPaymentRequestPayment(midLink.id, (row) => ({ payments: [...row.payments, { id: "p-unsettled", method: "crypto", ref: "deposit:unsettled-0780", depositId: "unsettled-0780", amountEur: 20, kind: "partial", at: new Date().toISOString() } as any] }));
+  await routes.attributeMoneriumOrderToInvoice({ ...sepaOrder, id: "ord-direct-midway", amount: "10.00", memo: "RE-2026-0780" } as any);
+  const mid = (await store.findPaymentRequest(midLink.id))!;
+  check("a deposit on the link not yet settled on the invoice is not asked for again: €50 less €20 on the link less €10 by number leaves €20",
+    mid.amountEur! - mid.payments.reduce((t, p) => t + p.amountEur, 0) === 20, JSON.stringify({ amountEur: mid.amountEur }));
+  // The deposit settling later covers what the link would still ask: it asks for nothing more.
+  const covered = await mkInvoice({}, issuedSnapshot(5000, { number: "RE-2026-0781" }));
+  const covLink = await routes.createPaymentRequest(miriam, { methods: ["bank"], expiresAt: new Date(Date.now() + 3_600_000).toISOString(), invoiceId: covered }, { kind: "app" } as any, orgId);
+  await store.recordPaymentRequestPayment(covLink.id, (row) => ({ payments: [...row.payments, { id: "p-unsettled-2", method: "crypto", ref: "deposit:unsettled-0781", depositId: "unsettled-0781", amountEur: 30, kind: "partial", at: new Date().toISOString() } as any] }));
+  await routes.attributeMoneriumOrderToInvoice({ ...sepaOrder, id: "ord-direct-covered", amount: "20.00", memo: "RE-2026-0781" } as any);
+  const cov = (await store.findPaymentRequest(covLink.id))!;
+  check("a link whose unsettled deposit covers the rest asks for nothing more", cov.state === "OPEN" && cov.amountEur === 30, JSON.stringify({ amountEur: cov.amountEur, state: cov.state }));
+  // A crash after the invoice write left the link behind: seeing the payment again repairs it.
+  await store.updatePaymentRequestFrom(covLink.id, ["OPEN"], { amountEur: 50 });
+  const booked = (await store.findInvoice(covered))!.settlements![0];
+  await routes.settleLiveInvoice(covered, invDomain.settlementRef(booked), (row) => invDomain.settlementUpdate(row, booked));
+  check("a payment already on the invoice, seen again, brings its link back in line", (await store.findPaymentRequest(covLink.id))!.amountEur === 30, String((await store.findPaymentRequest(covLink.id))!.amountEur));
+  // Reconciled by hand with part of it paid through the link: the link stops asking.
+  await store.updateInvoice(linkFirst, { state: "RECONCILED", payment: { manual: { byMemberId: "m", at: new Date().toISOString() } } } as any);
+  await routes.syncInvoiceLinks(linkFirst);
+  check("an invoice reconciled by hand closes its open link", (await store.findPaymentRequest(fullLink.id))!.state === "PAID", (await store.findPaymentRequest(fullLink.id))!.state);
   const unrelated = await mkInvoice({}, issuedSnapshot(2500, { number: "RE-2026-0888" }));
   await routes.attributeMoneriumOrderToInvoice({ ...sepaOrder, id: "ord-direct-2", memo: "Miete September" } as any);
   check("a credit naming no invoice touches none of them", ((await store.findInvoice(unrelated))!.settlements ?? []).length === 0);
@@ -776,8 +816,8 @@ try {
   check("and the sweep writes it down", swept2.expired === 1 && (await store.findPaymentRequest(soon.body.id))!.state === "EXPIRED");
 
   const list = await call("GET", `/api/users/${miriam.id}/payment-requests`, undefined, miriam.id);
-  // 9, not 14: the five refused invoice links left no row behind.
-  check("the owner's list carries every link, newest first, with what the payee can offer — and nothing a refusal created", list.body.requests.length === 9 && list.body.methods.length === 2 && Date.parse(list.body.requests[0].createdAt) >= Date.parse(list.body.requests[1].createdAt), `${list.body.requests.length}`);
+  // 13, not 18: the five refused invoice links left no row behind.
+  check("the owner's list carries every link, newest first, with what the payee can offer — and nothing a refusal created", list.body.requests.length === 13 && list.body.methods.length === 2 && Date.parse(list.body.requests[0].createdAt) >= Date.parse(list.body.requests[1].createdAt), `${list.body.requests.length}`);
   {
     // §2: the sweep reads the open requests, then awaits; a payment recorded
     // in between keeps the request PAID. The payment is made to land after
