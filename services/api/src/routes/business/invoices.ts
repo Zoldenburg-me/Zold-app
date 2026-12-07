@@ -34,6 +34,7 @@ import {
   validateSendLinkCreate,
 } from "../../domain/invoices.js";
 import { midRates, referenceRate } from "../../rates.js";
+import { redactedMessage } from "../../http/log-cause.js";
 import { hashPassword, passwordProblem } from "../../domain/passwords.js";
 import { normaliseIban, validateBankAccount } from "../../domain/contacts.js";
 import type { Contact, Invoice } from "../../domain/types.js";
@@ -75,7 +76,7 @@ async function usdcRate(): Promise<{ ok: true; usdPerEur: number; asOf: string; 
     }
     return { ok: true, usdPerEur, asOf: mid.asOf, provider: mid.provider };
   } catch (err) {
-    console.error(`invoice pay: no EUR/USD rate: ${(err as Error)?.message ?? "error"}`);
+    console.error(`invoice pay: no EUR/USD rate: ${redactedMessage(err)}`);
     return { ok: false, why: "No live EUR/USD rate right now." };
   }
 }

@@ -454,7 +454,7 @@ export function createDraftRoutes(
     const payAs = line.invoiceId ? (await store.findInvoice(line.invoiceId))?.payment?.payAs : undefined;
     if (payAs) {
       const live = await midRates().then((r) => r.eur.USD).catch((err) => {
-        console.error(`draft execute: no EUR/USD rate for ${draft.id}: ${(err as Error)?.message ?? "error"}`);
+        console.error(`draft execute: no EUR/USD rate for ${draft.id}: ${redactedMessage(err)}`);
         return undefined;
       });
       if (!live) return res.status(503).json({ error: "No live EUR/USD rate to check this run's USDC amount against. Nothing was created; try again shortly.", code: "NO_RATE" });
