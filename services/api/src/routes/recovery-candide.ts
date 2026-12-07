@@ -84,6 +84,11 @@ export interface CandideRecoveryDeps {
 }
 
 const CEREMONY_TTL_MS = 5 * 60_000;
+/** How long a request waits for its new passkey; the passkey extends it to
+ *  RECOVERY.requestTtlHours. While it is open nobody else can start one. A
+ *  stranger who registers their own passkey on theirs holds it the full
+ *  lifetime: the way out is an operator reject (/admin/recoveries/candide). */
+const PASSKEY_STEP_TTL_MS = 3600_000;
 const OTP_MAX_ATTEMPTS = 5;
 
 /** In-flight enrolment ceremonies. Short-lived and process-local, like the
@@ -876,39 +881,46 @@ export function createCandideRecoveryRouter(deps: CandideRecoveryDeps) {
       }
       const c = user.passkeySafe!.candideRecovery!;
       const now = new Date();
-      let open = (await store
-        .recoveryRequestsForUser(user.id))
-        .find((r) => r.mode === "candide" && (r.status === "RELAYING" || (["PASSKEY_PENDING", "OTP_PENDING", "GRACE_PERIOD"].includes(r.status) && Date.now() < Date.parse(r.expiresAt))));
-      // Only the browser that started a request may resume it. Anyone else who
-      // names the account gets no id: a request with nothing invested yet
-      // (PASSKEY_PENDING) is superseded by a fresh one of their own, which
-      // still needs every OTP channel; one past that point is refused.
-      if (open && !secretMatches(open, presentedSecret(req))) {
-        if (open.status !== "PASSKEY_PENDING") {
-          return res.status(409).json({
-            error: "a recovery for this account is already in progress — continue it in the browser that started it, or wait for it to finish or expire",
-            code: "RECOVERY_IN_PROGRESS",
-          });
-        }
-        await store.updateRecoveryRequest(open.id, { status: "CANCELED", canceledAt: now.toISOString(), cancelReason: "superseded by a new recovery start" });
-        open = undefined;
-      }
       const grace = recoveryGracePeriodSeconds(c.moduleAddress) ?? 0;
-      const secret = open ? undefined : randomBytes(32).toString("base64url");
-      const request: RecoveryRequest = open ?? (await newCandideRequest({
+      // Read and insert under the user's row, the lock every writer of a
+      // request takes: two starts cannot leave two open requests.
+      const decided = await store.tx(async () => {
+        await store.lockUser(user.id);
+        const open = (await store
+          .recoveryRequestsForUser(user.id))
+          .find((r) => r.mode === "candide" && (r.status === "RELAYING" || (["PASSKEY_PENDING", "OTP_PENDING", "GRACE_PERIOD"].includes(r.status) && Date.now() < Date.parse(r.expiresAt))));
+        if (open && secretMatches(open, presentedSecret(req))) return { request: open, resumed: true as const };
+        // Only the browser that started a request may resume it. Anyone else who
+        // names the account gets no id and no new request while one is open:
+        // replacing it would cancel the owner's recovery mid passkey prompt.
+        // It frees itself at expiresAt.
+        if (open) return "IN_PROGRESS" as const;
+        const secret = randomBytes(32).toString("base64url");
+        const request = await newCandideRequest({
           id: randomUUID(),
           userId: user.id,
           safeAddress: user.passkeySafe!.address,
           mode: "candide",
           status: "PASSKEY_PENDING",
           requestedAt: now.toISOString(),
-          expiresAt: new Date(now.getTime() + RECOVERY.requestTtlHours * 3600_000).toISOString(),
+          expiresAt: new Date(now.getTime() + Math.min(PASSKEY_STEP_TTL_MS, RECOVERY.requestTtlHours * 3600_000)).toISOString(),
           recoveryDelayHours: Math.max(1, Math.round(grace / 3600)),
           guardianAddress: c.guardianAddress,
           recoveryModuleAddress: c.moduleAddress,
           factors: { kyc: "passed", otp: "pending", liveness: "pending", manualReview: "pending" },
-          candide: { gracePeriodSeconds: grace, accessHash: hashSecret(secret!) },
-        }));
+          candide: { gracePeriodSeconds: grace, accessHash: hashSecret(secret) },
+        });
+        return { request, secret, resumed: false as const };
+      });
+      if (decided === "IN_PROGRESS") {
+        return res.status(409).json({
+          error: "a recovery for this account is already in progress — continue it in the browser that started it, or wait for it to finish or expire",
+          code: "RECOVERY_IN_PROGRESS",
+        });
+      }
+      const { request, resumed } = decided;
+      const open = resumed;
+      const secret = resumed ? undefined : decided.secret;
       const out: Record<string, unknown> = {
         ...publicRequest(request),
         // Returned once, at creation; the caller sends it back in the
@@ -978,6 +990,7 @@ export function createCandideRecoveryRouter(deps: CandideRecoveryDeps) {
           if (current?.status !== "PASSKEY_PENDING") return { current };
           return { updated: await store.updateRecoveryRequestFrom(request.id, ["PASSKEY_PENDING"], {
             status: "OTP_PENDING",
+            expiresAt: new Date(Date.parse(current.requestedAt) + RECOVERY.requestTtlHours * 3600_000).toISOString(),
             candide: {
               ...(current.candide ?? {}),
               newPasskey: {

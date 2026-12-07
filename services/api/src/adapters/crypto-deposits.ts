@@ -31,7 +31,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { usdLabel, usdToken } from "../usd-token.js";
-import { CHAIN_ID, CRYPTO_IN } from "../config.js";
+import { CHAIN_ID, CRYPTO_IN, IS_LOCAL_CHAIN } from "../config.js";
 import { store, type CryptoDeposit, type User } from "../store.js";
 import { describeCause } from "../http/log-cause.js";
 import { abis, addrs, eur, usd, publicClient } from "../chain.js";
@@ -355,12 +355,16 @@ async function settleCompanyArrival(deposit: CryptoDeposit): Promise<CryptoDepos
   if (!account) throw new Error(`crypto deposit ${deposit.id} names neither a user nor an account`);
   // The org's row is the lock every writer of a company deposit's money takes.
   await store.lockOrganisation(account.orgId);
+  // A refused row (EURe that may be a conversion's output) is settled as it
+  // stands: it stays refused, uncredited, for review.
   const settled = await store.settleCryptoDeposit(deposit.id, (row) =>
-    row.token === "USDC"
-      ? { holding: "held", creditedUsdc: row.amountUsdc ?? 0, reason: "held in the company's Safe" }
-      : { holding: "none", reason: undefined });
+    row.holding === "refused"
+      ? {}
+      : row.token === "USDC"
+        ? { holding: "held", creditedUsdc: row.amountUsdc ?? 0, reason: "held in the company's Safe" }
+        : { holding: "none", reason: undefined });
   if (!settled) return (await store.findCryptoDeposit(deposit.chainId, deposit.txHash, deposit.logIndex)) ?? deposit;
-  if (settled.invoiceId) await recordInvoiceSettlement(settled);
+  if (settled.invoiceId && settled.holding !== "refused") await recordInvoiceSettlement(settled);
   return settled;
 }
 
@@ -387,7 +391,14 @@ export async function companyConversionInFlight(
       // step names its output logs, or the row is left for review, a revert
       // included. Either way the scan goes on.
       const pending = d.txs.some((t) => t.step === "safe.swap(usdc->eure).unconfirmed");
-      if (d.holding === "unconfirmed" && pending && intent.txHash.toLowerCase() === tx) return true;
+      if (d.holding === "unconfirmed" && pending && intent.txHash.toLowerCase() === tx) {
+        // Bounded as the relay below: a bundler that never answers for this op
+        // must not stop every account's deposits. Past it the scan records
+        // this transaction's EURe for review (unsettledConversionTx), never
+        // as money in.
+        const op = await store.findSafeOp(intent.safeOpId);
+        if (op && now - Date.parse(op.updatedAt) < RELAY_HOLD_MS) return true;
+      }
     } else {
       const op = await store.findSafeOp(intent.safeOpId);
       // Bounded: nothing sweeps a relay cut off by a restart, and a hold that
@@ -400,6 +411,18 @@ export async function companyConversionInFlight(
 }
 /** Longer than a relay's own receipt wait. */
 const RELAY_HOLD_MS = 15 * 60_000;
+
+/**
+ * Is this transaction a company conversion whose output is still unnamed,
+ * with no time bound? Once the scan stops waiting for it, its EURe may be the
+ * swap's output: recorded refused, for review, never money in.
+ */
+export function unsettledConversionTx(accountId: string, txHash: string, deposits: readonly CryptoDeposit[]): boolean {
+  const tx = txHash.toLowerCase();
+  return deposits.some((d) => !d.userId && d.accountId === accountId && d.holding === "unconfirmed"
+    && d.conversionIntent?.txHash?.toLowerCase() === tx
+    && d.txs.some((t) => t.step === "safe.swap(usdc->eure).unconfirmed"));
+}
 
 /**
  * Move a company conversion on from its org Safe op (wallet/org-debit.ts
@@ -816,7 +839,9 @@ export async function linkDepositInvoice(
     // deposit tied to it would be a second payment once it is issued.
     if (current.state === "DRAFT") return { status: 409, body: { error: "That invoice is a draft and has not been issued." } };
 
-    const linked = await t.updateCryptoDeposit(depositId, { invoiceId: current.id });
+    // A refused deposit was never credited: it pays nothing until reviewed.
+    const linked = await t.patchCryptoDeposit(depositId, (d) => (d.holding === "refused" ? null : { invoiceId: current.id }));
+    if (!linked) return { status: 409, body: { error: "This payment is being checked and cannot pay an invoice yet." } };
     // Already settled (it arrived before the link existed)? Then it belongs on
     // the invoice now; the settlement will not be written again on arrival.
     if (linked.settledAt) await recordInvoiceSettlement(linked);
@@ -941,7 +966,14 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
   const watched = await watchedAddresses();
   if (watched.length === 0) return { found: 0, more: false };
   const cursorKey = SCAN_CURSOR_KEY();
-  const safeHead = head - BigInt(CRYPTO_IN.confirmations);
+  let safeHead = head - BigInt(CRYPTO_IN.confirmations);
+  // A deposit settles invoices and marks shop orders paid: only once Base's
+  // "safe" block covers it (its batch is on L1), so a sequencer reorg cannot
+  // unwind a payment already booked. Hardhat mines final blocks.
+  if (!IS_LOCAL_CHAIN) {
+    const l1Safe = (await publicClient.getBlock({ blockTag: "safe" })).number;
+    if (l1Safe < safeHead) safeHead = l1Safe;
+  }
   if (safeHead < 0n) return { found: 0, more: false };
 
   // A fresh install looks back one bounded window so a just-finished deposit
@@ -1069,7 +1101,9 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
       // (transfers/activity.ts lists the same rule). Another EURe
       // log in the same bundle is money in. Read now, not before this scan's
       // awaits: a conversion settled meanwhile has named its output.
-      if (token.token === "EURE" && conversionOutputs(await store.list("cryptoDeposits"), await store.list("transfers"))(txHash, logIndex, depositOwner(owner))) continue;
+      const deposits = await store.list("cryptoDeposits");
+      if (token.token === "EURE" && conversionOutputs(deposits, await store.list("transfers"))(txHash, logIndex, depositOwner(owner))) continue;
+      const review = token.token === "EURE" && !match.user && unsettledConversionTx(match.account.id, txHash, deposits);
       const now = new Date().toISOString();
       /**
        * The acquisition value, stamped once at detection with the rate's
@@ -1100,7 +1134,7 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
           amountUnits: value.toString(),
           ...(/^0x[0-9a-f]{40}$/.test(from) ? { from: from as `0x${string}` } : {}),
           ...(log.blockNumber != null && blockTimes.has(log.blockNumber) ? { arrivedAt: blockTimes.get(log.blockNumber) } : {}),
-          ...(token.token === "EURE" ? { amountEur: eur.fromWei(value), creditedEur: eur.fromWei(value) } : {}),
+          ...(token.token === "EURE" ? { amountEur: eur.fromWei(value), ...(review ? {} : { creditedEur: eur.fromWei(value) }) } : {}),
           ...(token.token === "USDC"
             ? {
                 amountUsdc: usd.fromUnits(value),
@@ -1110,12 +1144,14 @@ async function scanCryptoDeposits(head: bigint): Promise<{ found: number; more: 
           settlementAsset: token.token,
           paymentAddress: match.address,
           // Decided by settleOnArrival below, once attribution has run.
-          holding: "awaiting_approval",
+          holding: review ? "refused" : "awaiting_approval",
+          ...(review ? { reason: "may be the output of a company conversion that has not settled yet — nothing was credited; it is being checked" } : {}),
           txs: [],
           detectedAt: now,
           updatedAt: now,
       });
-      if (recorded.id === depositId) fresh.push(recorded);
+      // A review row pays no link or invoice and is not settled.
+      if (recorded.id === depositId && !review) fresh.push(recorded);
     }
   }
 

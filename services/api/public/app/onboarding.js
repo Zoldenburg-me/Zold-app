@@ -1087,6 +1087,18 @@ function obDiscardSocial() {
 /* Record the login on the new account before the deployment, which then adds
    it. One try: a failure leaves the account without it, and Home's recovery
    reminder offers it again. */
+/* The guardian this browser just recorded: the deployment adds only the one it
+   names, never one a stolen session recorded behind the user's back. Kept in
+   this tab's sessionStorage until the deployment, so a reload still names it. */
+const OB_SIGNUP_GUARDIAN_KEY = "zold-signup-guardian";
+let obSignupGuardian = (() => { try { return sessionStorage.getItem(OB_SIGNUP_GUARDIAN_KEY); } catch { return null; } })();
+function obSetSignupGuardian(id) {
+  obSignupGuardian = id || null;
+  try {
+    if (obSignupGuardian) sessionStorage.setItem(OB_SIGNUP_GUARDIAN_KEY, obSignupGuardian);
+    else sessionStorage.removeItem(OB_SIGNUP_GUARDIAN_KEY);
+  } catch {}
+}
 async function obAddSocialGuardian() {
   if (obDraft.social === "skip") {
     obDiscardSocial();
@@ -1096,9 +1108,10 @@ async function obAddSocialGuardian() {
   if (!login || !user?.id) return;
   obDiscardSocial();
   try {
-    await api(`/api/recovery/turnkey/users/${user.id}/guardians`, login.verificationToken
+    const r = await api(`/api/recovery/turnkey/users/${user.id}/guardians`, login.verificationToken
       ? { verificationToken: login.verificationToken }
       : { oidcToken: login.idToken, publicKey: login.publicKey });
+    obSetSignupGuardian(r?.guardian?.turnkeySubOrgId);
   } catch { /* Home says recovery is not set up */ }
 }
 
@@ -2320,9 +2333,10 @@ async function registerPasskey(u) {
 
 async function activatePasskeySafe() {
   if (!user?.id || !credId() || !window.PublicKeyCredential) return;
-  const prepared = await api(`/api/users/${user.id}/passkey-safe/deployment`, {});
+  const prepared = await api(`/api/users/${user.id}/passkey-safe/deployment`, obSignupGuardian ? { guardian: obSignupGuardian } : {});
   if (!prepared.challenge) {
     user = { ...user, ...prepared };
+    obSetSignupGuardian(null);
     return;
   }
   const cred = await passkeyPrompt("get", {
@@ -2336,6 +2350,7 @@ async function activatePasskeySafe() {
     signature: b64url(cred.response.signature),
   });
   user = { ...user, ...activated };
+  obSetSignupGuardian(null);
 }
 
 async function finishPasskeySafeSetup(extraMs = 45000) {

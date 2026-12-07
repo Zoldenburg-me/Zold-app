@@ -299,7 +299,7 @@ export function createAuthRouter(deps: AuthDeps) {
        */
       let deployment: Awaited<ReturnType<typeof preparePasskeySafeDeployment>>;
       try {
-        deployment = await preparePasskeySafeDeployment(user.passkeySafe, signupGuardian(user)?.address);
+        deployment = await preparePasskeySafeDeployment(user.passkeySafe, signupGuardian(user, req.body?.guardian)?.address);
       } catch (err: any) {
         const mismatch = BigInt(CHAIN_ID) !== BigInt(CANDIDE.chainId);
         return res.status(mismatch ? 409 : 502).json({
@@ -467,21 +467,23 @@ export function createAuthRouter(deps: AuthDeps) {
   return router;
 }
 
-/** The Google/Apple guardian recorded before the Safe existed (signup), which
- *  the deployment adds. Never on an imported Safe: it was not deployed here. */
-function signupGuardian(user: User) {
-  if (user.passkeySafe?.importedAt) return undefined;
-  return user.passkeySafe?.socialGuardians?.find((g) => g.status === "created");
+/** The Google/Apple guardian recorded before the Safe existed (signup) that
+ *  the deploying browser names, which the deployment adds. The passkey signs
+ *  the deployment as an opaque hash, so a guardian a stolen session recorded
+ *  must not ride it unnamed. Never on an imported Safe: it was not deployed here. */
+export function signupGuardian(user: User, named: unknown) {
+  if (user.passkeySafe?.importedAt || typeof named !== "string" || !named) return undefined;
+  return user.passkeySafe?.socialGuardians?.find((g) => g.status === "created" && g.turnkeySubOrgId === named);
 }
 
-/** After the deployment: that guardian is active only if the module lists it.
- *  A failed read leaves it `created`, and /guardian finishes it. */
+/** After the deployment: a recorded guardian is active only if the module
+ *  lists it. A failed read leaves it `created`, and /guardian finishes it. */
 async function markSignupGuardian(user: User): Promise<User> {
-  const guardian = signupGuardian(user);
-  if (!guardian || !user.passkeySafe) return user;
+  if (!user.passkeySafe || user.passkeySafe.importedAt) return user;
+  if (!user.passkeySafe.socialGuardians?.some((g) => g.status === "created")) return user;
+  let listed: string[];
   try {
-    const { guardians } = await readRecoveryState(user.passkeySafe);
-    if (!guardians.some((g) => g.toLowerCase() === guardian.address.toLowerCase())) return user;
+    listed = (await readRecoveryState(user.passkeySafe)).guardians.map((g) => g.toLowerCase());
   } catch (err) {
     console.error(`safe deploy: guardian check failed: ${describeCause(err)}`);
     return user;
@@ -489,6 +491,6 @@ async function markSignupGuardian(user: User): Promise<User> {
   const activeAt = new Date().toISOString();
   return await store.patchUserSub(user.id, "passkeySafe", (ps) => ({
     ...ps!,
-    socialGuardians: ps!.socialGuardians!.map((g) => (g.address === guardian.address ? { ...g, status: "active" as const, activeAt } : g)),
+    socialGuardians: ps!.socialGuardians!.map((g) => (g.status === "created" && listed.includes(g.address.toLowerCase()) ? { ...g, status: "active" as const, activeAt } : g)),
   }));
 }

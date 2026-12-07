@@ -258,7 +258,13 @@ async function refreshOnce(user: User): Promise<string> {
   // be stored would cost the user their connection: refuse before spending it.
   const keyProblem = dataEncryptionProblem();
   if (keyProblem) throw new EncryptionUnavailableError(`${keyProblem}, so a refreshed Monerium token could not be stored`);
-  const current = user.monerium!;
+  // The stored row, not the caller's copy: a pass that loaded the user before
+  // another call refreshed would present a refresh token already spent.
+  const current = (await store.findUser(user.id))?.monerium;
+  if (!current?.accessTokenEnc || !current.refreshTokenEnc) throw new MoneriumAccessError("Monerium account is not connected");
+  if (current.expiresAt && Date.now() <= Date.parse(current.expiresAt) - 60_000) {
+    return SECRETS.moneriumAccessToken.open(user.id, current.accessTokenEnc);
+  }
   const refreshed = await refreshAuthorizationToken(
     {
       baseUrl: MONERIUM.baseUrl,
