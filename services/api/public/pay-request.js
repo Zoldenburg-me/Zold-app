@@ -201,7 +201,9 @@ setInterval(async () => {
     if (res.status === 404) { hide("req"); show("notfound"); req = null; return; }
     if (!res.ok) return;
     const p = await res.json();
+    // Outstanding and settling move with money paid outside this link (its invoice number).
     const changed = JSON.stringify(p.payments) !== JSON.stringify(req.payments) || p.state !== req.state
+      || p.outstandingEur !== req.outstandingEur || !!p.settling !== !!req.settling
       || p.methods?.crypto?.amountUsdc !== req.methods?.crypto?.amountUsdc;
     if (changed) {
       if (amountEur && req.amountEur === undefined && req.methods.crypto) { return; } // keep the payer's own quote on screen
