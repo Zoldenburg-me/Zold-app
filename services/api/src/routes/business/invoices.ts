@@ -243,11 +243,17 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
    */
   r.post("/:orgId/invoices/:invoiceId/pay", async (req, res) => {
     // A USDC price is read before the transaction: a transaction spans no
-    // partner I/O. Only fetched when this Pay could need it.
+    // partner I/O. Only fetched for a caller who may pay this invoice and
+    // when this Pay could need it; the transaction checks the caller again.
     const payInRaw = req.body?.payIn;
     const asked = payInRaw == null || payInRaw === "" ? undefined : typeof payInRaw === "string" ? payInRaw.toUpperCase() : "?";
+    const caller = await ctxOf(req, res);
+    if (!caller) return;
+    if (!requireCapability(caller, res, "invoices")) return;
+    if (!requirePermission(caller, res, "drafts.create")) return;
     const peek = await store.findInvoice(String(req.params.invoiceId));
-    const mayNeedUsdc = peek?.currency === "EUR" && peek.payTo?.kind === "wallet" && (asked ?? peek.payTo.asset) === "USDC";
+    if (!peek || peek.orgId !== caller.org.id) return res.status(404).json({ error: "no such invoice" });
+    const mayNeedUsdc = peek.currency === "EUR" && peek.payTo?.kind === "wallet" && (asked ?? peek.payTo.asset) === "USDC";
     const priced = mayNeedUsdc ? await usdcRate() : undefined;
     return store.tx(async () => {
       const ctx = await ctxOf(req, res);
