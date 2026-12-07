@@ -53,7 +53,10 @@ Say this plainly rather than letting the surface imply otherwise:
   operation and stubs for the resolver, the sanctions screen and the
   bundler's receipt. A /business payment run to a contact's wallet
   (`walletRun` in `routes/business/drafts.ts`, one line, from the backing
-  member's Safe) has run only in `business:crypto-send:test`. No name has been resolved, re-checked and paid for real.
+  member's Safe) has run only in `business:crypto-send:test`, and so has a
+  euro supplier invoice paid in USDC (amount fixed from the mid at Pay,
+  `payment.payAs`; its re-check at each company owner signature only in
+  `org-crypto-send:test`). No name has been resolved, re-checked and paid for real.
   It is off unless `CRYPTO_SEND_ENABLED=1`. The Base sanctions oracle has
   answered a by-hand `isSanctioned` read (2026-11-03), never one from the
   route. The books carry a USDC send at the mid when sent, without its disposal

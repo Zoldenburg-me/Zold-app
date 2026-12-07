@@ -124,14 +124,14 @@ export const syncInvoicePayment = async (invoice: Invoice): Promise<Invoice> => 
       if (send.state === "FAILED" || (send.state === "CREATED" && send.deadline * 1000 < Date.now())) {
         return await move({
           state: "SUBMITTED",
-          payment: { ...invoice.payment, cryptoSendId: undefined, draftId: undefined },
+          payment: { ...invoice.payment, cryptoSendId: undefined, draftId: undefined, payAs: undefined },
         });
       }
       return invoice;
     }
     // A send that no longer exists can never pay the link: it is to pay again.
     if (invoice.payment?.cryptoSendId) {
-      return await move({ state: "SUBMITTED", payment: { ...invoice.payment, cryptoSendId: undefined, draftId: undefined } });
+      return await move({ state: "SUBMITTED", payment: { ...invoice.payment, cryptoSendId: undefined, draftId: undefined, payAs: undefined } });
     }
     const transfer = invoice.payment?.transferId ? (await store.findTransfer(invoice.payment.transferId)) : undefined;
     if (transfer) {
@@ -144,7 +144,7 @@ export const syncInvoicePayment = async (invoice: Invoice): Promise<Invoice> => 
       if (transfer.state === "FAILED" || transfer.state === "REFUNDED" || expiredUnsigned(transfer)) {
         return await move({
           state: "SUBMITTED",
-          payment: { ...invoice.payment, draftId: undefined, transferId: undefined },
+          payment: { ...invoice.payment, draftId: undefined, payAs: undefined, transferId: undefined },
         });
       }
       return invoice;
@@ -161,7 +161,7 @@ export const syncInvoicePayment = async (invoice: Invoice): Promise<Invoice> => 
       const total = invoice.currency === "EUR" ? Number(invoice.total) : NaN;
       if (state === "sent" && !(Number.isFinite(total) && Math.abs(total - paid.amountEur) < 0.005)) return invoice;
       if (state === "sent") return await move({ state: "PAID", payment: { ...invoice.payment, paidAt: paid.processedAt ?? new Date().toISOString() } });
-      if (state === "failed" || state === "not_sent") return await move({ state: "SUBMITTED", payment: { ...invoice.payment, draftId: undefined } });
+      if (state === "failed" || state === "not_sent") return await move({ state: "SUBMITTED", payment: { ...invoice.payment, draftId: undefined, payAs: undefined } });
       // Signed, being sent, pending at Monerium, or unclear: it may still pay.
       return invoice;
     }
@@ -170,7 +170,7 @@ export const syncInvoicePayment = async (invoice: Invoice): Promise<Invoice> => 
     if (!draft || draft.state === "FAILED" || draft.state === "CANCELLED") {
       return await move({
         state: "SUBMITTED",
-        payment: { ...invoice.payment, draftId: undefined },
+        payment: { ...invoice.payment, draftId: undefined, payAs: undefined },
       });
     }
     return invoice;
@@ -183,7 +183,7 @@ export const releaseInvoicesOf = async (draftId: string, keep: ReadonlySet<strin
   return store.tx(async () => {
     for (const inv of (await store.list("invoices"))) {
       if (inv.state === "PAYING" && inv.payment?.draftId === draftId && !inv.payment.transferId && !keep.has(inv.id)) {
-        await store.updateInvoiceFrom(inv.id, ["PAYING"], { state: "SUBMITTED", payment: { ...inv.payment, draftId: undefined } });
+        await store.updateInvoiceFrom(inv.id, ["PAYING"], { state: "SUBMITTED", payment: { ...inv.payment, draftId: undefined, payAs: undefined } });
       }
     }
   });

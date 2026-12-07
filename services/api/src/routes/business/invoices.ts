@@ -28,8 +28,13 @@ import {
   ownerInvoiceView,
   isOverdue,
   newLinkToken,
+  rateDriftBps,
+  usdcForEur,
+  USDC_MID_MAX_ECB_DEVIATION_BPS,
   validateSendLinkCreate,
 } from "../../domain/invoices.js";
+import { midRates, referenceRate } from "../../rates.js";
+import { redactedMessage } from "../../http/log-cause.js";
 import { hashPassword, passwordProblem } from "../../domain/passwords.js";
 import { normaliseIban, validateBankAccount } from "../../domain/contacts.js";
 import type { Contact, Invoice } from "../../domain/types.js";
@@ -53,6 +58,29 @@ export interface OrgRoutes {
 }
 
 const linkPathOf = (invoice: Pick<Invoice, "sendLink">, token: string) => (invoice.sendLink ? `/send/${token}` : `/invoice/${token}`);
+
+/**
+ * The live mid a euro invoice's USDC amount is priced at, checked against the
+ * day's ECB reference (a second source): a feed this far off is broken, not
+ * the market. Fails closed, and logs why, so a misconfiguration is not read
+ * as a passing outage.
+ */
+async function usdcRate(): Promise<{ ok: true; usdPerEur: number; asOf: string; provider: string } | { ok: false; why: string }> {
+  try {
+    const [mid, ecb] = await Promise.all([midRates(), referenceRate("USD")]);
+    const usdPerEur = mid.eur.USD;
+    if (!usdPerEur) throw new Error("the mid has no USD rate");
+    const drift = rateDriftBps(usdPerEur, ecb.rate);
+    if (drift > USDC_MID_MAX_ECB_DEVIATION_BPS) {
+      console.error(`invoice pay: mid ${usdPerEur} USD/EUR is ${drift} bps from the ECB's ${ecb.rate}; refused`);
+      return { ok: false, why: "The live EUR/USD rate does not agree with the ECB's." };
+    }
+    return { ok: true, usdPerEur, asOf: mid.asOf, provider: mid.provider };
+  } catch (err) {
+    console.error(`invoice pay: no EUR/USD rate: ${redactedMessage(err)}`);
+    return { ok: false, why: "No live EUR/USD rate right now." };
+  }
+}
 
 export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
   const { ctxOf } = deps;
@@ -215,6 +243,19 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
    * moves to PAYING and follows its transfer from there.
    */
   r.post("/:orgId/invoices/:invoiceId/pay", async (req, res) => {
+    // A USDC price is read before the transaction: a transaction spans no
+    // partner I/O. Only fetched for a caller who may pay this invoice and
+    // when this Pay could need it; the transaction checks the caller again.
+    const payInRaw = req.body?.payIn;
+    const asked = payInRaw == null || payInRaw === "" ? undefined : typeof payInRaw === "string" ? payInRaw.toUpperCase() : "?";
+    const caller = await ctxOf(req, res);
+    if (!caller) return;
+    if (!requireCapability(caller, res, "invoices")) return;
+    if (!requirePermission(caller, res, "drafts.create")) return;
+    const peek = await store.findInvoice(String(req.params.invoiceId));
+    if (!peek || peek.orgId !== caller.org.id) return res.status(404).json({ error: "no such invoice" });
+    const mayNeedUsdc = peek.currency === "EUR" && peek.payTo?.kind === "wallet" && (asked ?? peek.payTo.asset) === "USDC";
+    const priced = mayNeedUsdc ? await usdcRate() : undefined;
     return store.tx(async () => {
       const ctx = await ctxOf(req, res);
       if (!ctx) return;
@@ -234,6 +275,27 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
         return res.status(409).json({ error: payoutChains().length
           ? `The supplier's wallet is on another network; this account pays on ${payoutChains().map((c) => c.name).join(" or ")}.`
           : "Sending to a wallet is not open here. Reconcile this invoice once it is paid another way." });
+      }
+
+      // A euro invoice to a wallet may be paid in USDC instead of EURe: the
+      // supplier asked on the link (payTo.asset), or the payer chooses here.
+      const payIn = asked;
+      if (payIn !== undefined) {
+        if (payee.kind !== "wallet") return res.status(400).json({ error: "This supplier gave a bank account; only a wallet can be paid in another token." });
+        // A send link is paid in euro, from the payer's own send screens.
+        if (invoice.sendLink && payIn !== "EURE") return res.status(400).json({ error: "A send link is paid in EURe." });
+        if (!(payIn === "USDC" || (payIn === "EURE" && invoice.currency === "EUR"))) {
+          return res.status(400).json({ error: invoice.currency === "EUR" ? "A euro invoice is paid to a wallet in EURe or USDC." : "A dollar invoice is paid in USDC." });
+        }
+      }
+      const walletAsset = payee.kind === "wallet" ? ((payIn as "EURE" | "USDC" | undefined) ?? payee.asset) : undefined;
+      // USDC on a euro invoice: the amount is fixed now, from the live mid,
+      // and recorded with its rate. No rate, no run.
+      let payAs: NonNullable<Invoice["payment"]>["payAs"];
+      if (walletAsset === "USDC" && invoice.currency === "EUR") {
+        if (!priced?.ok) return res.status(503).json({ error: `${priced?.why ?? "No live EUR/USD rate was read."} No USDC amount, so nothing was drafted. Try again shortly, or pay in EURe.` });
+        const { usdPerEur, asOf, provider } = priced;
+        payAs = { asset: "USDC", amount: usdcForEur(invoice.total, usdPerEur), usdPerEur, rateAsOf: asOf, rateProvider: provider, fixedAt: new Date().toISOString() };
       }
 
       // A wallet is paid from the Safe behind the euro account, in the
@@ -305,9 +367,9 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
               contactId: contact.id,
               invoiceId: invoice.id,
               destination,
-              asset: payee.kind === "wallet" ? payee.asset : invoice.currency,
-              amount: invoice.total,
-              note: `Invoice ${invoice.supplier?.invoiceNumber ?? ""} · ${supplierName}`.trim(),
+              asset: walletAsset ?? invoice.currency,
+              amount: payAs?.amount ?? invoice.total,
+              note: `Invoice ${invoice.supplier?.invoiceNumber ?? ""} · ${supplierName}${payAs ? ` · €${invoice.total} at ${payAs.usdPerEur} USD/EUR` : ""}`.trim(),
               tags: [],
             },
             contact,
@@ -329,16 +391,16 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
         activity: [activity(ctx.member.id, "created", `Pays invoice ${invoice.supplier?.invoiceNumber ?? invoice.id}`)],
         createdAt: now,
         updatedAt: now,
-      });
+      }, payAs);
       if (!started) return res.status(409).json({ error: "A payment for this invoice is already under way." });
       const { invoice: updated, draft } = started;
       res.status(201).json({
         invoice: ownerInvoiceView(updated),
         draft,
         contact,
-        note: paymentReviewRequired(ctx.org)
+        note: (payAs ? `${payAs.amount} USDC for €${invoice.total}, at ${payAs.usdPerEur} USD per EUR. ` : "") + (paymentReviewRequired(ctx.org)
           ? "A draft was created. A second person reviews it, then the account holder signs it."
-          : "A draft was created. The account holder signs it to send.",
+          : "A draft was created. The account holder signs it to send."),
       });
     });
   });

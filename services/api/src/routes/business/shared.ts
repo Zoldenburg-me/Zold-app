@@ -435,7 +435,7 @@ const PAY_TO_HOLDER_MAX = 70;
  * fails on a typo the supplier made; a wallet is shape-checked. Absent is
  * allowed — the payor can still ask — but a half-filled block is refused.
  */
-export function parsePayTo(raw: unknown, currency: string): Invoice["payTo"] {
+export function parsePayTo(raw: unknown, currency: string, { usdcOnEuro = false } = {}): Invoice["payTo"] {
   if (!raw || typeof raw !== "object") return undefined;
   const p = raw as Record<string, any>;
   if (p.kind === "bank") {
@@ -459,7 +459,13 @@ export function parsePayTo(raw: unknown, currency: string): Invoice["payTo"] {
   }
   if (p.kind === "wallet") {
     const w = validateWallet({ chainId: p.chainId, address: p.address, label: "invoice" } as never);
-    return { kind: "wallet", chainId: w.chainId, address: w.address };
+    // The invoice's own token needs no word; USDC on a euro invoice is the one other choice.
+    const asset = p.asset == null || p.asset === "" ? undefined : String(p.asset).toUpperCase();
+    const own = asset === (currency === "USD" ? "USDC" : "EURE");
+    if (asset && !own && !(usdcOnEuro && currency === "EUR" && asset === "USDC")) {
+      throw new InvoiceError(currency === "EUR" && usdcOnEuro ? "A wallet is paid in EURe or USDC." : `This invoice is paid to a wallet in ${currency === "USD" ? "USDC" : "EURe"}.`);
+    }
+    return { kind: "wallet", chainId: w.chainId, address: w.address, ...(asset === "USDC" && currency === "EUR" ? { asset: "USDC" as const } : {}) };
   }
   throw new InvoiceError('payTo.kind must be "bank" or "wallet".');
 }

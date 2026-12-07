@@ -1285,13 +1285,13 @@ export function createPgStore(database: Database): StoreBackend {
         const patch = settlementOnRow(structuredClone(row), ref, update, replace);
         return patch ? Object.assign(row, patch, { updatedAt: new Date().toISOString() }) : null;
       }),
-    startInvoicePayment: (invoiceId, from, draft) =>
+    startInvoicePayment: (invoiceId, from, draft, payAs) =>
       tx(async (t) => {
         const i = await locked<Invoice>(t, TABLE.invoices, invoiceId);
         if (!i) throw new Error(`unknown invoice ${invoiceId}`);
         if (!from.includes(i.state)) return null;
         await insert(t, TABLE.drafts, draft);
-        Object.assign(i, { state: "PAYING", payment: { ...i.payment, draftId: draft.id }, updatedAt: new Date().toISOString() });
+        Object.assign(i, { state: "PAYING", payment: { ...i.payment, draftId: draft.id, payAs }, updatedAt: new Date().toISOString() });
         await save(t, TABLE.invoices, i);
         return { invoice: i, draft };
       }),
