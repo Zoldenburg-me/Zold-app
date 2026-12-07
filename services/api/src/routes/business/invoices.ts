@@ -28,10 +28,12 @@ import {
   ownerInvoiceView,
   isOverdue,
   newLinkToken,
+  rateDriftBps,
   usdcForEur,
+  USDC_MID_MAX_ECB_DEVIATION_BPS,
   validateSendLinkCreate,
 } from "../../domain/invoices.js";
-import { midRates } from "../../rates.js";
+import { midRates, referenceRate } from "../../rates.js";
 import { hashPassword, passwordProblem } from "../../domain/passwords.js";
 import { normaliseIban, validateBankAccount } from "../../domain/contacts.js";
 import type { Contact, Invoice } from "../../domain/types.js";
@@ -54,6 +56,29 @@ export interface OrgRoutes {
 }
 
 const linkPathOf = (invoice: Pick<Invoice, "sendLink">, token: string) => (invoice.sendLink ? `/send/${token}` : `/invoice/${token}`);
+
+/**
+ * The live mid a euro invoice's USDC amount is priced at, checked against the
+ * day's ECB reference (a second source): a feed this far off is broken, not
+ * the market. Fails closed, and logs why, so a misconfiguration is not read
+ * as a passing outage.
+ */
+async function usdcRate(): Promise<{ ok: true; usdPerEur: number; asOf: string; provider: string } | { ok: false; why: string }> {
+  try {
+    const [mid, ecb] = await Promise.all([midRates(), referenceRate("USD")]);
+    const usdPerEur = mid.eur.USD;
+    if (!usdPerEur) throw new Error("the mid has no USD rate");
+    const drift = rateDriftBps(usdPerEur, ecb.rate);
+    if (drift > USDC_MID_MAX_ECB_DEVIATION_BPS) {
+      console.error(`invoice pay: mid ${usdPerEur} USD/EUR is ${drift} bps from the ECB's ${ecb.rate}; refused`);
+      return { ok: false, why: "The live EUR/USD rate does not agree with the ECB's." };
+    }
+    return { ok: true, usdPerEur, asOf: mid.asOf, provider: mid.provider };
+  } catch (err) {
+    console.error(`invoice pay: no EUR/USD rate: ${(err as Error)?.message ?? "error"}`);
+    return { ok: false, why: "No live EUR/USD rate right now." };
+  }
+}
 
 export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
   const { ctxOf } = deps;
@@ -216,6 +241,13 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
    * moves to PAYING and follows its transfer from there.
    */
   r.post("/:orgId/invoices/:invoiceId/pay", async (req, res) => {
+    // A USDC price is read before the transaction: a transaction spans no
+    // partner I/O. Only fetched when this Pay could need it.
+    const payInRaw = req.body?.payIn;
+    const asked = payInRaw == null || payInRaw === "" ? undefined : typeof payInRaw === "string" ? payInRaw.toUpperCase() : "?";
+    const peek = await store.findInvoice(String(req.params.invoiceId));
+    const mayNeedUsdc = peek?.currency === "EUR" && peek.payTo?.kind === "wallet" && (asked ?? peek.payTo.asset) === "USDC";
+    const priced = mayNeedUsdc ? await usdcRate() : undefined;
     return store.tx(async () => {
       const ctx = await ctxOf(req, res);
       if (!ctx) return;
@@ -239,9 +271,11 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
 
       // A euro invoice to a wallet may be paid in USDC instead of EURe: the
       // supplier asked on the link (payTo.asset), or the payer chooses here.
-      const payIn = req.body?.payIn == null || req.body.payIn === "" ? undefined : String(req.body.payIn).toUpperCase();
+      const payIn = asked;
       if (payIn !== undefined) {
         if (payee.kind !== "wallet") return res.status(400).json({ error: "This supplier gave a bank account; only a wallet can be paid in another token." });
+        // A send link is paid in euro, from the payer's own send screens.
+        if (invoice.sendLink && payIn !== "EURE") return res.status(400).json({ error: "A send link is paid in EURe." });
         if (!(payIn === "USDC" || (payIn === "EURE" && invoice.currency === "EUR"))) {
           return res.status(400).json({ error: invoice.currency === "EUR" ? "A euro invoice is paid to a wallet in EURe or USDC." : "A dollar invoice is paid in USDC." });
         }
@@ -251,10 +285,9 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
       // and recorded with its rate. No rate, no run.
       let payAs: NonNullable<Invoice["payment"]>["payAs"];
       if (walletAsset === "USDC" && invoice.currency === "EUR") {
-        const rates = await midRates().catch(() => undefined);
-        const usdPerEur = rates?.eur.USD;
-        if (!rates || !usdPerEur) return res.status(503).json({ error: "No live EUR/USD rate right now, so no USDC amount. Try again shortly, or pay in EURe." });
-        payAs = { asset: "USDC", amount: usdcForEur(invoice.total, usdPerEur), usdPerEur, rateAsOf: rates.asOf, rateProvider: rates.provider, fixedAt: new Date().toISOString() };
+        if (!priced?.ok) return res.status(503).json({ error: `${priced?.why ?? "No live EUR/USD rate was read."} No USDC amount, so nothing was drafted. Try again shortly, or pay in EURe.` });
+        const { usdPerEur, asOf, provider } = priced;
+        payAs = { asset: "USDC", amount: usdcForEur(invoice.total, usdPerEur), usdPerEur, rateAsOf: asOf, rateProvider: provider, fixedAt: new Date().toISOString() };
       }
 
       // A wallet is paid from the Safe behind the euro account, in the

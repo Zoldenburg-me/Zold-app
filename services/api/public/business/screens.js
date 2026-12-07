@@ -387,7 +387,7 @@ export function invoiceDrawer(i, trigger) {
     [out ? "Customer" : "Supplier", who],
     ["Amount", Z.formatMoney(a.value, a.currency)],
     // What a euro invoice paid in USDC sends, and the rate fixed at Pay, for the books.
-    ...(i.payment?.payAs ? [["Paid in USDC", `${i.payment.payAs.amount} USDC at ${i.payment.payAs.usdPerEur} USD per EUR, ${i.payment.payAs.rateProvider} rate of ${day(ymd(i.payment.payAs.fixedAt))}`]] : []),
+    ...(i.payment?.payAs ? [[i.state === "PAYING" ? "Paying in USDC" : "Paid in USDC", `${i.payment.payAs.amount} USDC at ${i.payment.payAs.usdPerEur} USD per EUR, ${i.payment.payAs.rateProvider} rate of ${day(ymd(i.payment.payAs.fixedAt))}`]] : []),
     ["Due", i.dueDate ? day(ymd(i.dueDate)) : "None"],
     ...(i.issued?.corrects ? [["Corrects", `${i.issued.corrects.number} of ${day(ymd(i.issued.corrects.issueDate))}`]] : []),
     ...(i.replacedBy ? [["Replaced by", `${i.replacedBy.number} of ${day(ymd(i.replacedBy.issueDate))}`]] : []),

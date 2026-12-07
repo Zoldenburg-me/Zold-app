@@ -37,8 +37,10 @@ import express from "express";
 import { makeSoftwarePasskey } from "./_software-passkey.js";
 import { NOW, activeEurAccount, businessOrg, member } from "./_org-fixtures.js";
 process.env.CRYPTO_SEND_ENABLED = "1";
-// The mid a euro invoice paid in USDC is priced at.
-process.env.TRANSF_RATES_FIXED = JSON.stringify({ USD: 1.25, KES: 140 });
+// The live mid and the ECB reference a euro invoice paid in USDC is priced
+// and checked at, served by the fake below; null answers 503. Never cached.
+const feed: { mid: number | null; ecb: number | null } = { mid: 1.25, ecb: 1.25 };
+process.env.TRANSF_RATES_TTL_MS = "0";
 process.env.MONERIUM_CLIENT_ID = "";
 process.env.MONERIUM_CLIENT_SECRET = "";
 // A throwaway key for this test only.
@@ -52,6 +54,8 @@ const fake = createServer((req, res) => {
   req.on("end", () => {
     const send = (code: number, b: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(b)); };
     const url = new URL(req.url ?? "/", "http://fake");
+    if (url.pathname === "/rates/mid") return feed.mid ? send(200, { result: "success", base_code: "EUR", time_last_update_utc: "test", rates: { USD: feed.mid, KES: 140 } }) : send(503, {});
+    if (url.pathname === "/ecb/latest") return feed.ecb ? send(200, { date: "2026-12-07", base: "EUR", rates: { USD: feed.ecb } }) : send(503, {});
     if (url.pathname === "/auth/token") {
       const body = new URLSearchParams(raw);
       return body.get("client_secret") === "biz-secret" ? send(200, { access_token: "tok", expires_in: 3600, token_type: "Bearer" }) : send(401, {});
@@ -63,6 +67,8 @@ const fake = createServer((req, res) => {
 });
 await new Promise<void>((r) => fake.listen(0, "127.0.0.1", r));
 process.env.MONERIUM_BASE_URL = `http://127.0.0.1:${(fake.address() as any).port}`;
+process.env.TRANSF_RATES_URL = `${process.env.MONERIUM_BASE_URL}/rates/mid`;
+process.env.TRANSF_ECB_RATES_URL = `${process.env.MONERIUM_BASE_URL}/ecb`;
 
 const { initStore, store } = await import("../services/api/src/store.js");
 
@@ -371,13 +377,15 @@ try {
       const { inv, draft } = await paidInvoice("EUR", "160.00", how);
       assert.deepEqual([draft.lines[0].asset, draft.lines[0].amount], ["USDC", "200.00"], "€160 at 1.25 USD per EUR");
       const payAs = (await store.findInvoice(inv))!.payment?.payAs;
-      assert.deepEqual([payAs?.asset, payAs?.amount, payAs?.usdPerEur, payAs?.rateProvider], ["USDC", "200.00", 1.25, "TRANSF_RATES_FIXED"]);
+      assert.deepEqual([payAs?.asset, payAs?.amount, payAs?.usdPerEur], ["USDC", "200.00", 1.25]);
       assert.equal((await approve(draft.id)).status, 200);
       const x = await call("POST", `/orgs/org_1/drafts/${draft.id}/execute`, "u_owner");
       assert.equal(x.status, 201, JSON.stringify(x.data));
       assert.deepEqual([x.data.cryptoSends[0].token, x.data.cryptoSends[0].amount], ["USDC", "200"]);
       await store.updateCryptoSend(x.data.cryptoSends[0].cryptoSendId, { state: "FAILED", error: "test" });
-      assert.equal((await syncInvoicePayment((await store.findInvoice(inv))!)).state, "SUBMITTED");
+      const back = await syncInvoicePayment((await store.findInvoice(inv))!);
+      assert.equal(back.state, "SUBMITTED");
+      assert.equal(back.payment?.payAs, undefined, "a failed run's USDC price goes with it");
     }
     // The supplier asked for USDC; the payer may still pay EURe, for the euro total.
     const eure = await paidInvoice("EUR", "160.00", { asset: "USDC", payIn: "EURE" });
@@ -386,10 +394,31 @@ try {
     await call("POST", `/orgs/org_1/drafts/${eure.draft.id}/cancel`, "u_owner");
   });
 
-  await t("the USDC figure is the euro total at the mid, to the cent, half up", async () => {
+  await t("the USDC figure is the euro total at the mid, to the cent, half up; a total past the cent is refused", async () => {
     const { usdcForEur } = await import("../services/api/src/domain/invoices.js");
     assert.deepEqual([usdcForEur("1.00", 1.005), usdcForEur("160.00", 1.1649), usdcForEur("0.10", 1.165), usdcForEur("10000.00", 1.2)], ["1.01", "186.38", "0.12", "12000.00"]);
     assert.throws(() => usdcForEur("1.00", 0));
+    assert.throws(() => usdcForEur("160.009", 1.2));
+  });
+
+  await t("a USDC run is sent only while the mid stays within the quote binding of the rate fixed at Pay", async () => {
+    const { inv, draft } = await paidInvoice("EUR", "160.00", { payIn: "USDC" });
+    assert.equal((await approve(draft.id)).status, 200);
+    feed.mid = 1.27; // 160 bps from 1.25
+    const moved = await call("POST", `/orgs/org_1/drafts/${draft.id}/execute`, "u_owner");
+    feed.mid = null;
+    const norate = await call("POST", `/orgs/org_1/drafts/${draft.id}/execute`, "u_owner");
+    feed.mid = 1.25;
+    assert.equal(moved.status, 409, JSON.stringify(moved.data));
+    assert.equal(moved.data.code, "INVOICE_RATE_MOVED");
+    assert.equal(norate.status, 503, JSON.stringify(norate.data));
+    assert.equal((await store.findInvoice(inv))!.payment?.cryptoSendId, undefined, "nothing was created");
+    feed.mid = 1.2510; // 8 bps: inside the binding
+    const ok = await call("POST", `/orgs/org_1/drafts/${draft.id}/execute`, "u_owner");
+    feed.mid = 1.25;
+    assert.equal(ok.status, 201, JSON.stringify(ok.data));
+    await store.updateCryptoSend(ok.data.cryptoSends[0].cryptoSendId, { state: "FAILED", error: "test" });
+    await syncInvoicePayment((await store.findInvoice(inv))!);
   });
 
   await t("a USDC run edited to the euro figure is refused; no rate, no run; nothing else takes another token", async () => {
@@ -402,13 +431,19 @@ try {
       assert.match(s.data.error, /200\.00 USDC/);
     }
     await call("POST", `/orgs/org_1/drafts/${draft.id}/cancel`, "u_owner");
-    assert.equal((await store.findInvoice(inv))!.state, "SUBMITTED");
-    const saved = process.env.TRANSF_RATES_FIXED;
-    process.env.TRANSF_RATES_FIXED = JSON.stringify({ KES: 140 });
-    const norate = await call("POST", `/orgs/org_1/invoices/${inv}/pay`, "u_owner", { payIn: "USDC" });
-    process.env.TRANSF_RATES_FIXED = saved;
-    assert.equal(norate.status, 503, JSON.stringify(norate.data));
-    assert.equal((await store.findInvoice(inv))!.state, "SUBMITTED", "no draft made");
+    const freed = (await store.findInvoice(inv))!;
+    assert.equal(freed.state, "SUBMITTED");
+    assert.equal(freed.payment?.payAs, undefined, "cancelling drops the fixed USDC price");
+    // No mid, no ECB reference, or a mid the ECB disagrees with: no run.
+    for (const broken of [{ mid: null }, { ecb: null }, { mid: 1.25, ecb: 1.1 }]) {
+      Object.assign(feed, broken);
+      const norate = await call("POST", `/orgs/org_1/invoices/${inv}/pay`, "u_owner", { payIn: "USDC" });
+      Object.assign(feed, { mid: 1.25, ecb: 1.25 });
+      assert.equal(norate.status, 503, JSON.stringify(norate.data));
+      assert.equal((await store.findInvoice(inv))!.state, "SUBMITTED", "no draft made");
+    }
+    const notString = await call("POST", `/orgs/org_1/invoices/${inv}/pay`, "u_owner", { payIn: ["USDC"] });
+    assert.equal(notString.status, 400, "a payIn that is not a string is refused");
     const usd = await call("POST", "/orgs/org_1/invoices", "u_owner", { currency: "USD" });
     const bad = await call("POST", `/invoice-links/${usd.data.linkToken}/submit`, "", {
       supplier: { orgName: "Alice Claims Ltd", email: "a@studio.example", invoiceNumber: "A-USD-EURE" },

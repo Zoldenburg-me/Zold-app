@@ -74,15 +74,22 @@ const WALLET_ASSET: Record<string, "EURE" | "USDC"> = { EUR: "EURE", USD: "USDC"
 /** What the run paying this invoice must send: USDC fixed at Pay for a euro
  *  invoice paid in dollars (`payment.payAs`), otherwise the invoice's own
  *  token for exactly its total. */
+/** Basis points between a rate and the one it is checked against. */
+export const rateDriftBps = (rate: number, against: number) => Math.round((Math.abs(rate - against) / against) * 10_000);
+
+/** How far the live mid may sit from the day's ECB reference before a USDC
+ *  amount is priced off it: EUR/USD rarely moves 3% in a day, a broken feed does. */
+export const USDC_MID_MAX_ECB_DEVIATION_BPS = 300;
+
 export function walletPayment(invoice: Invoice): { asset: "EURE" | "USDC" | undefined; amount: string } {
   const p = invoice.payment?.payAs;
   return p ? { asset: p.asset, amount: p.amount } : { asset: WALLET_ASSET[invoice.currency], amount: invoice.total };
 }
 
-/** USDC worth `totalEur` at `usdPerEur`, to the cent, half up. Computed in
- *  integer micro-units so 0.1-style float error never reaches the amount. */
+/** USDC worth `totalEur` (whole cents) at `usdPerEur`, to the cent, half up.
+ *  Computed in integer micro-units so 0.1-style float error never reaches the amount. */
 export function usdcForEur(totalEur: string, usdPerEur: number): string {
-  if (!AMOUNT_RE.test(totalEur) || !Number.isFinite(usdPerEur) || usdPerEur <= 0) throw new InvoiceError("No amount or rate to convert.");
+  if (!/^\d+(\.\d{1,2})?$/.test(totalEur) || !Number.isFinite(usdPerEur) || usdPerEur <= 0) throw new InvoiceError("No amount in whole cents, or no rate, to convert.");
   const [whole, frac = ""] = totalEur.split(".");
   const cents = BigInt(whole) * 100n + BigInt((frac + "00").slice(0, 2));
   const rateMicro = BigInt(Math.round(usdPerEur * 1_000_000));
