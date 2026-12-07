@@ -242,6 +242,12 @@ await check("a send link is paid in EURe: a wallet asking for USDC is refused, s
   const r = await fill(l.token, { payTo: { kind: "wallet", chainId: CHAIN_ID, address: WALLET, asset: "USDC" } });
   assert.equal(r.status, 400, JSON.stringify(r.data));
   assert.equal((await listed(l.id)).state, "LINK_CREATED", "nothing was filled in");
+  // Nor can the payer choose USDC for one at Pay.
+  assert.equal((await fill(l.token, { payTo: { kind: "wallet", chainId: CHAIN_ID, address: WALLET } })).status, 200);
+  const pay = await call("POST", `/api/orgs/org_p/invoices/${l.id}/pay`, "u_tony", { payIn: "USDC" });
+  assert.equal(pay.status, 400, JSON.stringify(pay.data));
+  assert.equal(pay.data.error, "A send link is paid in EURe.");
+  assert.equal((await listed(l.id)).state, "SUBMITTED", "no run was drafted");
 });
 
 await check("the email for a filled-in send link is the send-link one", async () => {

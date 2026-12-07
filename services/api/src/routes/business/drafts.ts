@@ -449,6 +449,13 @@ export function createDraftRoutes(
     if (problem || !d.address) {
       return res.status(422).json({ error: `${problem} Nothing was created.`, problems: [{ lineId: line.id, reason: problem }] });
     }
+    const reviewRequired = paymentReviewRequired(ctx.org);
+    const claimable: DraftState[] = reviewRequired ? ["REVIEWED"] : ["DRAFT", "REVIEWED"];
+    if (!claimable.includes(draft.state)) {
+      return res.status(409).json({ error: reviewRequired
+        ? `This draft is ${draft.state}. This organisation requires a second person to review a payment before it can be sent.`
+        : `This draft is ${draft.state} and cannot be sent from that state.` });
+    }
     // A USDC amount fixed at Pay binds only while the mid stays near it: a
     // run that waited in review is re-priced by cancelling and paying again.
     const payAs = line.invoiceId ? (await store.findInvoice(line.invoiceId))?.payment?.payAs : undefined;
@@ -462,13 +469,6 @@ export function createDraftRoutes(
       if (drift > FX.QUOTE_BINDING_BPS) {
         return res.status(409).json({ code: "INVOICE_RATE_MOVED", error: `The EUR/USD rate has moved ${drift} bps since Pay fixed ${payAs.amount} USDC (the limit is ${FX.QUOTE_BINDING_BPS}). Cancel this run and press Pay on the invoice again. Nothing was created.` });
       }
-    }
-    const reviewRequired = paymentReviewRequired(ctx.org);
-    const claimable: DraftState[] = reviewRequired ? ["REVIEWED"] : ["DRAFT", "REVIEWED"];
-    if (!claimable.includes(draft.state)) {
-      return res.status(409).json({ error: reviewRequired
-        ? `This draft is ${draft.state}. This organisation requires a second person to review a payment before it can be sent.`
-        : `This draft is ${draft.state} and cannot be sent from that state.` });
     }
     const plannedAt = draft.updatedAt;
     const input: CryptoSendInput = { token: line.asset, amount: line.amount, to: d.address, confirmedAddress: d.address, draftId: draft.id };
