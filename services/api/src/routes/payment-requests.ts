@@ -18,6 +18,7 @@ import {
   liveInvoice,
   liveInvoiceId,
   orderNamesInvoice,
+  invoiceOutstandingEur,
   payableEur,
   settlementRef,
   settlementUpdate,
@@ -44,6 +45,7 @@ import {
   ownerPaymentRequest,
   PaymentRequestError,
   outstandingEur,
+  paidEur,
   publicPaymentRequest,
   quoteCrypto,
   validateCreate,
@@ -311,15 +313,18 @@ export async function createPaymentRequest(
       (p) => p.invoiceId === invoice.id && p.orgId === invoice.orgId && !p.test && p.state === "PAID",
     );
     if (paidByLink) throw new PaymentRequestError("that invoice has already been paid through its payment link", 409);
-    const due = payableEur(invoice);
+    // What it still owes: a bank credit or a deposit already on it is not asked for again.
+    const due = invoiceOutstandingEur(invoice);
     if (due === undefined) {
       throw new PaymentRequestError("that invoice has no issued amount to collect", 409);
     }
+    if (due === 0) throw new PaymentRequestError("that invoice has nothing left to collect", 409);
     if (amountEur !== undefined && Math.round(amountEur * 100) !== Math.round(due * 100)) {
       const face = invoice.issued?.currency ?? "EUR";
+      const partPaid = due !== payableEur(invoice);
       throw new PaymentRequestError(
-        `that invoice is for €${due.toFixed(2)}` +
-          (face === "EUR" ? "" : ` (${face} ${(invoice.issued!.grossCents / 100).toFixed(2)} at the rate frozen when it was issued)`) +
+        `that invoice ${partPaid ? "still owes" : "is for"} €${due.toFixed(2)}` +
+          (face === "EUR" || partPaid ? "" : ` (${face} ${(invoice.issued!.grossCents / 100).toFixed(2)} at the rate frozen when it was issued)`) +
           `, not €${amountEur.toFixed(2)}`,
         409,
       );
@@ -748,8 +753,48 @@ export async function noteDepositSettled(deposit: CryptoDeposit): Promise<void> 
 export async function settleLiveInvoice(id: string, ref: string, update: (i: Invoice) => Partial<Invoice>, replace = false): Promise<string> {
   for (let tries = 0; ; tries++) {
     const liveId = await liveInvoiceId(id, (x) => store.findInvoice(x));
-    if (await store.settleInvoice(liveId, ref, update, replace)) return liveId;
-    if ((await store.findInvoice(liveId))?.state !== "REPLACED" || tries >= 3) return liveId;
+    // Synced on a payment already booked too: a crash between the two writes
+    // is repaired the next time the payment is seen.
+    const settled = await store.settleInvoice(liveId, ref, update, replace);
+    const replaced = !settled && (await store.findInvoice(liveId))?.state === "REPLACED";
+    if (!replaced) {
+      await syncInvoiceLinks(liveId);
+      return liveId;
+    }
+    if (tries >= 3) return liveId;
+  }
+}
+
+/**
+ * Keep an invoice's open pay links asking for what the invoice still owes,
+ * whichever way its money came (link, invoice number, deposit, by hand). Paid
+ * or reconciled: the link stops asking. Part paid elsewhere: the link asks
+ * only for the rest. A link payment not yet on the invoice (a deposit not yet
+ * settled, a transfer before its credit) is owed less, not counted twice; if
+ * those cover the rest the link asks for nothing more, and their settlement closes it.
+ * Idempotent, so a re-seen payment rewrites nothing.
+ */
+export async function syncInvoiceLinks(invoiceId: string, now = new Date()): Promise<void> {
+  const invoice = await store.findInvoice(invoiceId);
+  if (!invoice) return;
+  const closed = invoice.state === "PAID" || invoice.state === "RECONCILED";
+  const left = invoiceOutstandingEur(invoice);
+  for (const r of (await store.list("paymentRequests"))) {
+    if (r.invoiceId !== invoiceId || r.state !== "OPEN") continue;
+    if (closed) {
+      await store.updatePaymentRequestFrom(r.id, ["OPEN"], { state: "PAID", paidAt: invoice.payment?.paidAt ?? invoice.payment?.manual?.at ?? now.toISOString() });
+    } else if (left !== undefined) {
+      // On the stored row: a payment landing meanwhile counts.
+      const onInvoice = new Set((invoice.settlements ?? []).map(settlementRef));
+      await store.recordPaymentRequestPayment(r.id, (row) => {
+        const pending = row.payments
+          .filter((p) => !(p.orderId && onInvoice.has(`monerium:${p.orderId}`)) && !(p.depositId && onInvoice.has(`deposit:${p.depositId}`)))
+          .reduce((sum, p) => sum + p.amountEur, 0);
+        const rest = Math.max(0, Math.round((left - pending) * 100) / 100);
+        const amountEur = Math.round((paidEur(row) + rest) * 100) / 100;
+        return row.state === "OPEN" && amountEur !== row.amountEur ? { amountEur } : null;
+      });
+    }
   }
 }
 
@@ -771,14 +816,8 @@ async function recordBankSettlement(
   // Already booked: the poll re-sees it every pass and must not rewrite the
   // db. Checked on the stored row, in the same write. A replaced invoice's
   // money is its correction's.
-  const liveId = await settleLiveInvoice(invoiceId, settlementRef(s), (row) => settlementUpdate(row, s));
-  // Paid now, whichever way the credits came (its number or a link): a link
-  // still open for it stops asking for money it no longer owes.
-  const paid = await store.findInvoice(liveId);
-  if (paid?.state !== "PAID" && paid?.state !== "RECONCILED") return;
-  for (const r of (await store.list("paymentRequests"))) {
-    if (r.invoiceId === liveId && r.state === "OPEN") await store.updatePaymentRequestFrom(r.id, ["OPEN"], { state: "PAID", paidAt: paid.payment?.paidAt ?? s.at });
-  }
+  // settleLiveInvoice also brings the invoice's open links in line.
+  await settleLiveInvoice(invoiceId, settlementRef(s), (row) => settlementUpdate(row, s));
 }
 
 /**

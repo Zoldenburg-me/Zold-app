@@ -44,6 +44,7 @@ import { linkInvoiceView, payoutChains } from "./invoice-links.js";
 import { openLinkFor, payLinkOffer } from "./invoice-pay-link.js";
 import { SECRETS, sealInvoiceLink } from "../../stored-secrets.js";
 import { liveCryptoSend } from "../../wallet/org-debit.js";
+import { syncInvoiceLinks } from "../payment-requests.js";
 
 /** Resolving the org and the caller's role for a request — injected so this
  *  module cannot acquire its own way of deciding who is calling. */
@@ -437,9 +438,11 @@ export function createInvoiceRoutes(deps: OrgRoutes): express.Router {
           },
         });
         if (!reconciled) return res.status(409).json({ error: "This invoice changed meanwhile. Reload it." });
-        // Settled elsewhere: its payment link must not take the money a second time.
+        // Settled elsewhere: its payment link must not take the money a second
+        // time. An unpaid link is cancelled; one holding part of it closes.
         const link = await openLinkFor(reconciled);
         if (link) await store.cancelUnpaidPaymentRequest(link.id, new Date(), true);
+        await syncInvoiceLinks(reconciled.id);
         res.json({ invoice: ownerInvoiceView(reconciled) });
       } catch (err) {
         if (err instanceof InvoiceError) return res.status(409).json({ error: err.message });
