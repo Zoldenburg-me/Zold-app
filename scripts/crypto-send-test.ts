@@ -43,7 +43,7 @@ const { addrs } = await import("../services/api/src/chain.js");
 const { FX } = await import("../services/api/src/config.js");
 const { safeFundedEurToday } = await import("../services/api/src/orchestrator.js");
 const { createCryptoSendsRouter, settleUnconfirmedCryptoSends } = await import("../services/api/src/routes/crypto-sends.js");
-const { isSanctioned } = await import("../services/api/src/sanctions.js");
+const { isSanctioned, parseSanctionsResponse } = await import("../services/api/src/sanctions.js");
 const sanctioned = new Set<string>();
 let screenDown = false;
 const { prepareTransferExecution } = await import("../services/api/src/wallet/candide.js");
@@ -421,13 +421,25 @@ try {
     assert.equal((await store.findCryptoSend(made.data.id))!.state, "FAILED");
   });
 
-  await t("isSanctioned: test chains pass unread, a real chain needs its oracle, a failed read throws", async () => {
+  await t("isSanctioned: test chains pass unread, real chains run check, failed or malformed reads throw", async () => {
     const never = async () => { throw new Error("must not read"); };
     assert.equal(await isSanctioned(ALICE, 84532, never), false);
-    await assert.rejects(isSanctioned(ALICE, 1, async () => false), /no sanctions oracle/);
+    assert.equal(await isSanctioned(ALICE, 1, async () => false), false);
     assert.equal(await isSanctioned(ALICE, 8453, async () => true), true);
     assert.equal(await isSanctioned(ALICE, 8453, async () => false), false);
     await assert.rejects(isSanctioned(ALICE, 8453, never), /must not read/);
+    assert.equal(parseSanctionsResponse({ sanctions: { complete: true, status: "SANCTIONED" } }), true);
+    assert.equal(parseSanctionsResponse({ sanctions: { complete: true, status: "NONE" } }), false);
+    assert.equal(parseSanctionsResponse({ sanctions: { complete: true, status: "UNSANCTIONED" } }), false);
+    for (const bad of [
+      null,
+      {},
+      { sanctions: { complete: false, status: "NONE" } },
+      { sanctions: { complete: true, status: null } },
+      { sanctions: { complete: true, status: "UNKNOWN" } },
+    ]) {
+      assert.throws(() => parseSanctionsResponse(bad));
+    }
   });
 
   await t("an unconfirmed send settles from the bundler's receipt, and only from it", async () => {
