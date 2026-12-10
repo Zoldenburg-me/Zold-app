@@ -64,11 +64,13 @@ function render(p) {
   if (p.state === "PAID") { st.classList.add("ok"); setStatus(`Paid ${eur(paid)}`); }
   else if (p.state === "EXPIRED") { st.classList.add("warn"); setStatus("Expired"); }
   else if (p.state === "CANCELLED") { st.classList.add("warn"); setStatus("Cancelled by the payee"); }
+  else if (p.settling) { st.classList.add("ok"); setStatus(`${eur(paid)} received · confirming`); }
   else if (paid > 0 && p.outstandingEur > 0) { st.classList.add("warn", "live"); setStatus(`${eur(paid)} received · ${eur(p.outstandingEur)} outstanding`); }
   else if (paid > 0) { st.classList.add("ok"); setStatus(`${eur(paid)} received so far`); }
   else { st.classList.add("live"); setStatus("Awaiting payment"); }
 
-  const open = p.state === "OPEN";
+  // Settling: nothing left to pay, so no way to pay is shown.
+  const open = p.state === "OPEN" && !p.settling;
   $("open").classList.toggle("hidden", !open);
   $("paid").classList.toggle("hidden", !(p.payments || []).length);
   $("paylist").innerHTML = (p.payments || []).map((x) => `<div class="row">
@@ -199,7 +201,9 @@ setInterval(async () => {
     if (res.status === 404) { hide("req"); show("notfound"); req = null; return; }
     if (!res.ok) return;
     const p = await res.json();
+    // Outstanding and settling move with money paid outside this link (its invoice number).
     const changed = JSON.stringify(p.payments) !== JSON.stringify(req.payments) || p.state !== req.state
+      || p.outstandingEur !== req.outstandingEur || !!p.settling !== !!req.settling
       || p.methods?.crypto?.amountUsdc !== req.methods?.crypto?.amountUsdc;
     if (changed) {
       if (amountEur && req.amountEur === undefined && req.methods.crypto) { return; } // keep the payer's own quote on screen
