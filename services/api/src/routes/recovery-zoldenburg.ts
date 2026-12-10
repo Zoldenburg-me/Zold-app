@@ -31,7 +31,7 @@ import { CHAIN_ID, HARNESS, RECOVERY, SECURITY } from "../config.js";
 import { store, type RecoveryRequest, type User } from "../store.js";
 import { operatorLabel, requireOperator } from "../http/guards.js";
 import { describeCause, describeError, shortErrorForClient, redactedMessage } from "../http/log-cause.js";
-import { hashSecret, presentedSecret, publicRecoveryRequest, secretMatchesHash, starterRecoveryRequest } from "../recovery.js";
+import { finishedRequestFor, hashSecret, presentedSecret, publicRecoveryRequest, secretMatchesHash, starterRecoveryRequest } from "../recovery.js";
 import { passkeySafeChallenge } from "../wallet/passkey-safe-plan.js";
 import { recoveryEnrolment } from "../admin/onboarding.js";
 import { bindRecoveredPasskey, deployVerifierForOwner } from "../recovery/recovered-passkey.js";
@@ -718,6 +718,8 @@ export function createZoldenburgRecoveryRouter(deps: ZoldenburgRecoveryDeps) {
         const presented = presentedSecret(req);
         const open = live.find((r) => secretMatches(r, presented));
         if (!open) {
+          const finished = await finishedRequestFor(user.id, "zoldenburg", (r) => secretMatches(r, presented));
+          if (finished) return { out: starterRecoveryRequest(finished), status: 200 };
           const refuse = () => ({
             error: "a recovery for this account is already in progress — continue it in the browser that started it, or contact support",
             code: "RECOVERY_IN_PROGRESS",

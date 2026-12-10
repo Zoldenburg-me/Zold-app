@@ -1200,5 +1200,34 @@ await check("approving with a passkey: its stamper has no key to clear, and that
   assert.deepEqual(r, { step: "approved", request: { status: "GRACE_PERIOD" } });
 });
 
+await check("approving before the owner's warning mail went out: the same signature is sent again, no new login", async () => {
+  let posts = 0, logins = 0, waits = 0;
+  const api = async (p: string) => {
+    if (p.endsWith("/digest")) return { digest: `0x${"11".repeat(32)}` };
+    if (++posts < 3) throw Object.assign(new Error("not yet"), { code: "OWNER_NOT_ALERTED" });
+    return { status: "GRACE_PERIOD" };
+  };
+  const r = await approve.approveWith({ stamper: {}, api, recovery: { requestId: "r1", secret: "s" }, turnkeyApi: "https://t",
+    login: async () => { logins++; return { subOrgId: "sub-1", address: "0xabc" }; }, sign: async () => ({ r: "1", s: "2", v: "0" }),
+    onWait: () => { waits++; }, sleep: async () => {} });
+  assert.deepEqual(r, { step: "approved", request: { status: "GRACE_PERIOD" } });
+  assert.equal(posts, 3);
+  assert.equal(waits, 2, "the page is told twice it is waiting");
+  assert.equal(logins, 1, "one login, one code");
+});
+
+await check("the owner's mail never going out ends in the refusal, after a bounded wait", async () => {
+  let posts = 0;
+  const api = async (p: string) => {
+    if (p.endsWith("/digest")) return { digest: `0x${"11".repeat(32)}` };
+    posts++;
+    throw Object.assign(new Error("the account's owner has not been emailed"), { code: "OWNER_NOT_ALERTED" });
+  };
+  const r = await approve.approveWith({ stamper: {}, api, recovery: { requestId: "r1", secret: "s" }, turnkeyApi: "https://t",
+    login: async () => ({ subOrgId: "sub-1", address: "0xabc" }), sign: async () => ({ r: "1", s: "2", v: "0" }), sleep: async () => {} });
+  assert.equal(r.step, "error");
+  assert.equal(posts, approve.OWNER_WAIT.tries);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

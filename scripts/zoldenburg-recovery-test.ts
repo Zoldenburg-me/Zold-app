@@ -728,6 +728,14 @@ try {
     assert.ok(!r.text.includes("sessionToken"));
   });
 
+  await t("coming back with the finished request's secret answers it finished, not a new recovery", async () => {
+    const r = await call("/api/recovery/zoldenburg", { email: EMAIL }, undefined, "", { "x-recovery-secret": secret });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.id, recoveryId);
+    assert.equal(r.data.status, "FINALIZED");
+    assert.equal(r.data.registerChallenge, undefined, "no new passkey asked for");
+  });
+
   await t("the new passkey signs in, the old one does not, and the old session is gone", async () => {
     const c1 = await call("/api/webauthn/challenge", { purpose: "login" }, undefined, "");
     const ok = await call("/api/passkey/login", await newPasskey.assert(c1.data.challenge), undefined, "");

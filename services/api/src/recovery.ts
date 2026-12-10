@@ -130,3 +130,10 @@ export function secretMatchesHash(stored: string | undefined, secret: string): b
   const b = Buffer.from(stored, "hex");
   return a.length === b.length && timingSafeEqual(a, b);
 }
+
+/** The finished request this browser's secret belongs to: a start that
+ *  presents it gets that request back (the page then says "done") instead of
+ *  a new recovery. Only FINALIZED: a stopped or expired one must let a new start through. */
+export async function finishedRequestFor(userId: string, mode: RecoveryRequest["mode"], matches: (r: RecoveryRequest) => boolean) {
+  return (await store.recoveryRequestsForUser(userId)).find((r) => r.mode === mode && r.status === "FINALIZED" && matches(r));
+}

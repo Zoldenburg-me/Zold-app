@@ -31,7 +31,7 @@ import { store, type RecoveryRequest, type User } from "../store.js";
 import { describeError, redactedMessage } from "../http/log-cause.js";
 import { operatorLabel, requireOperator } from "../http/guards.js";
 import { mapSeq } from "../seq.js";
-import { hashSecret, presentedSecret, publicRecoveryRequest, secretMatchesHash } from "../recovery.js";
+import { finishedRequestFor, hashSecret, presentedSecret, publicRecoveryRequest, secretMatchesHash } from "../recovery.js";
 import {
   acceptTurnkeySignature,
   ownerWasAlerted,
@@ -166,6 +166,10 @@ export function createTurnkeyRecoveryRouter({
       const mine = await liveTurnkeyRequests(user.id);
       // The starting browser resumes its own request by the secret.
       const open = mine.find((r) => secretMatches(r, presentedSecret(req)));
+      if (!open) {
+        const finished = await finishedRequestFor(user.id, "turnkey", (r) => secretMatches(r, presentedSecret(req)));
+        if (finished) return res.json(heldView(finished));
+      }
       // Under way: in its waiting period, or its relay running (RELAYING).
       if (!open && mine.some((r) => r.status === "GRACE_PERIOD" || r.status === "RELAYING")) {
         return res.status(409).json({

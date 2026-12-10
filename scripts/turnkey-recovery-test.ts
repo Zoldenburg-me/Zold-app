@@ -445,6 +445,16 @@ try {
     assert.equal((await store.findUser("u_rec"))!.passkey!.credentialId, newKey.credentialId, "the account now signs in with the new passkey");
   });
 
+  await check("coming back with the finished request's secret answers it finished, not a new recovery", async () => {
+    const before = (await store.recoveryRequestsForUser("u_rec")).length;
+    const r = await call("POST", "/recovery/turnkey/requests", { email: "u_rec@example.com", recoverySecret: secret });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.id, id);
+    assert.equal(r.body.status, "FINALIZED");
+    assert.equal(r.body.registerChallenge, undefined, "no new passkey asked for");
+    assert.equal((await store.recoveryRequestsForUser("u_rec")).length, before, "no new request");
+  });
+
   console.log("sweep and cancel");
 
   await check("the sweep expires an unanswered request and finalises one past its grace period", async () => {
