@@ -21,7 +21,9 @@ PH_DESK.on = () => PH_DESK_MQ.matches;
 
 /* Crossing 1024px redraws the open screen in the other layout. */
 PH_DESK_MQ.addEventListener("change", () => {
-  if (!phRoute || $("phone")?.hidden) return;
+  if (!phRoute) return;
+  if (PH_LEGACY[phRoute.name]) return phLegacySide(phRoute);
+  if ($("phone")?.hidden) return;
   // An open sheet belongs to the layout it was opened in.
   document.querySelectorAll("body > .z-scrim[data-ph]:not([hidden])").forEach((el) => Z.closeOverlay(el.id));
   phRender();
@@ -78,7 +80,7 @@ function phSideItems() {
 
 PH_DESK.side = (route) => {
   // Loaded once; the sidebar is drawn again when the organisations arrive.
-  if (phCache.orgs === null) phLoadOrgs().then(() => { if (PH_DESK.on() && !$("phone")?.hidden) phRender(); });
+  if (phCache.orgs === null) phLoadOrgs().then(() => { if (PH_DESK.on() && !$("phone")?.hidden) (PH_LEGACY[phRoute?.name] ? phLegacySide(phRoute) : phRender()); });
   const u = user || {};
   const companies = (phCache.orgs || []).filter((o) => o.type !== "personal");
   const who = { name: ownAccountName(u) || "Account", sub: ownAccountKind(u) };

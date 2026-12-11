@@ -7,7 +7,7 @@
  * Ask Zold, the assistant drawn on the canvas, is a Soon row: there is no
  * model behind it, so it is not pressable and nothing pretends to answer.
  */
-import { $, Z, api, cap, day, esc, eur, maskIban, org, setView } from "./core.js";
+import { $, Z, api, cap, day, esc, eur, maskIban, org, reviewOn, roleCan, setView } from "./core.js";
 import { VIEWS } from "./nav.js";
 import { bk, draftTitle, draftTotal, invAmount, invWord } from "./screens.js";
 import { render } from "./shell.js";
@@ -47,8 +47,13 @@ function results(raw) {
   const hit = (...xs) => xs.some((x) => String(x || "").toLowerCase().includes(q));
   const compact = q.replace(/\s+/g, "");
   // Screens by name, where this organisation opens them.
-  const screens = [...VIEWS, { id: "settings", label: "Settings", icon: "settings" }]
-    .filter((v) => (!v.capability || cap(v.capability).allowed) && hit(v.label))
+  // Named as the sidebar names them, plus the screens only Settings lists.
+  // A role that cannot draft a payment gets no Send, as in the sidebar.
+  const screens = [...VIEWS, { id: "accounts", label: "Accounts", icon: "account_balance" },
+    ...(org.type === "personal" ? [] : [{ id: "access", label: "Access", icon: "shield_lock", also: "approvals approve sign-in recovery" }]),
+    { id: "settings", label: "Settings", icon: "settings" }]
+    .map((v) => (v.id === "payments" ? { ...v, label: reviewOn() ? "Approvals" : "Payments", also: "payments approvals" } : v))
+    .filter((v) => (!v.capability || cap(v.capability).allowed) && (v.id !== "send" || roleCan(org.role, "propose")) && hit(v.label, v.also))
     .slice(0, 3).map((v) => ({ group: "Go to", go: { view: v.id }, lead: Z.iconTile({ icon: v.icon }), title: mark(v.label, q), right: "" }));
   const contacts = st.data.contacts
     .filter((c) => hit(c.name, c.email) || (compact.length > 3 && c.bankAccounts.some((b) => String(b.iban || "").toLowerCase().includes(compact))))

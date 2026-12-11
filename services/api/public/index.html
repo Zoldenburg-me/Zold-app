@@ -65,23 +65,8 @@
        Settings and what hangs off it (recovery, documents, signers, Monerium
        keys) and the card, until their own redesign steps. -->
   <section id="dashboard">
-    <aside class="side">
-      <div class="logo"><span class="tri" aria-hidden="true">▽</span> Zold</div>
-      <div class="userpill" id="userpill"><span class="avatar" id="avatar">?</span><span id="pillname"></span></div>
-      <nav class="nav">
-        <a class="active" href="#" data-view="dashboard" aria-current="page"><span aria-hidden="true">▦</span> Dashboard</a>
-        <a href="#" data-view="transactions"><span aria-hidden="true">⇅</span> Transactions</a>
-        <a href="#" data-view="accounts"><span aria-hidden="true">▤</span> Accounts</a>
-        <a href="#" data-view="contacts"><span aria-hidden="true">◔</span> Contacts</a>
-        <a href="#" data-view="settings"><span aria-hidden="true">⚙</span> Settings</a>
-      </nav>
-      <div class="foot"><a href="mailto:support@zoldhq.com">Need help?</a><br/><span style="opacity:.6"><span aria-hidden="true">🦄</span> by Zoldenburg</span></div>
-    </aside>
 
     <main class="main">
-      <div class="topbar">
-        <div id="view-title" class="view-title">Dashboard</div>
-      </div>
 
       <section class="view active" id="view-dashboard">
 
@@ -175,71 +160,6 @@
         <div class="m-name" id="m-subtitle"></div>
       </div>
 
-      <div class="card hidden" id="kyc-card">
-        <h2>Identity review</h2>
-        <div class="kyc-status" style="margin-top:0">
-          <div class="ks" id="dash-kyc-label">PENDING</div>
-          <div class="kt" id="dash-kyc-main">Review in progress</div>
-          <div class="kd" id="dash-kyc-detail">Funding and transfers unlock after approval.</div>
-        </div>
-        <button class="ghost wide" id="btn-dash-kyc-refresh">Refresh status</button>
-      </div>
-
-      <div class="card acct">
-        <div class="acct-top">
-          <div>
-            <div class="label">Primary account <span class="chip eur">EUR</span> <span class="chip ok" id="fund-chip">ACTIVE</span></div>
-            <div class="amount" id="balance"><span class="cur">€</span>0.00</div>
-          </div>
-          <svg class="spark" width="220" height="64" viewBox="0 0 220 64" aria-hidden="true">
-            <defs>
-              <linearGradient id="sg" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0" style="stop-color:var(--z-pink-soft)"/><stop offset="1" stop-color="#ed188d"/>
-              </linearGradient>
-              <linearGradient id="sf" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stop-color="rgba(225,63,163,.22)"/><stop offset="1" stop-color="rgba(225,63,163,0)"/>
-              </linearGradient>
-            </defs>
-            <path d="M0 50 L14 46 L28 48 L42 40 L56 44 L70 34 L84 38 L98 30 L112 33 L126 24 L140 28 L154 18 L168 23 L182 14 L196 18 L210 8 L220 12"
-                  fill="none" stroke="url(#sg)" stroke-width="2.2" stroke-linejoin="round"/>
-            <path d="M0 50 L14 46 L28 48 L42 40 L56 44 L70 34 L84 38 L98 30 L112 33 L126 24 L140 28 L154 18 L168 23 L182 14 L196 18 L210 8 L220 12 L220 64 L0 64 Z"
-                  fill="url(#sf)"/>
-          </svg>
-        </div>
-        <div class="detail">
-          <span class="k">EURO BALANCE</span>
-          <span class="v" id="safe-balance">€0.00</span>
-        </div>
-        <div class="detail">
-          <span class="k">ACCOUNT LEDGER</span>
-          <span class="v" id="vault-balance">€0.00</span>
-        </div>
-        <div class="detail">
-          <span class="k">IBAN</span>
-          <span class="v" id="iban">—</span>
-          <button class="copybtn" data-copy="iban" aria-label="Copy IBAN">copy</button>
-        </div>
-        <div class="detail">
-          <span class="k">ACCOUNT ADDRESS</span>
-          <span class="v" id="address">—</span>
-          <button class="copybtn" data-copy="address" aria-label="Copy account address">copy</button>
-        </div>
-        <div class="row2 hidden" id="funding-actions" style="margin-top:1rem">
-          <button class="ghost" id="btn-finish-safe">Finish setting up your account</button>
-          <button class="ghost hidden" id="btn-finish-import">Finish setting up your account</button>
-          <button id="btn-monerium-dashboard">Verify your identity</button>
-        </div>
-        <div class="hint hidden" id="funding-action-hint"></div>
-      </div>
-
-      <div class="card" id="fund-card">
-        <h2>Add money</h2>
-        <div id="fund-real">
-          <div class="hint" id="fund-real-hint"></div>
-        </div>
-        <div class="error hidden" role="alert" id="dep-err"></div>
-      </div>
-
       <div class="card" id="paylink-card">
         <h2>Payment page</h2>
         <div class="row2">
@@ -268,148 +188,8 @@
         <button class="ghost wide" id="btn-links" style="margin-top:.6rem">Payment links — ask for an amount</button>
       </div>
 
-      <div class="card">
-        <h2>Transaction history</h2>
-        <div id="history"><div class="empty">No transfers yet</div></div>
-      </div>
-      </section>
-
-      <section class="view" id="view-transactions">
-        <div class="metric-row">
-          <div class="metric"><div class="mk">Sent</div><div class="mv" id="tx-total-sent">€0.00</div></div>
-          <div class="metric"><div class="mk">Completed</div><div class="mv" id="tx-total-paid">0</div></div>
-          <div class="metric"><div class="mk">In flight</div><div class="mv" id="tx-total-open">0</div></div>
-        </div>
-        <div class="card">
-          <h2>Ledger</h2>
-          <div class="toolbar">
-            <button class="filter-btn active" data-tx-filter="all" aria-pressed="true">All</button>
-            <button class="filter-btn" data-tx-filter="cash" aria-pressed="false">Cash</button>
-            <button class="filter-btn" data-tx-filter="sepa" aria-pressed="false">SEPA</button>
-            <button class="ghost" id="btn-refresh-tx">Refresh</button>
-          </div>
-          <div id="tx-page-list"><div class="empty">No transfers yet</div></div>
-        </div>
-      </section>
-
-      <section class="view" id="view-accounts">
-        <div class="split-grid">
-          <div class="card acct">
-            <h2>Euro account</h2>
-            <div class="amount" id="acct-balance"><span class="cur">€</span>0.00</div>
-            <div class="info-list">
-              <div class="detail"><span class="k">IBAN</span><span class="v" id="acct-iban">—</span><button class="copybtn" data-copy="acct-iban" aria-label="Copy IBAN">copy</button></div>
-              <div class="detail"><span class="k">ACCOUNT ADDRESS</span><span class="v" id="acct-address">—</span><button class="copybtn" data-copy="acct-address" aria-label="Copy account address">copy</button></div>
-              <div class="detail"><span class="k">APPROVAL RULES</span><span class="v" id="acct-owner">—</span></div>
-            </div>
-          </div>
-          <div class="card">
-            <h2>Funding</h2>
-            <div class="setting-row"><div><div class="st">Identity status</div><div class="sd" id="acct-kyc">—</div></div><span class="chip review" id="acct-kyc-chip">REVIEW</span></div>
-            <div class="setting-row"><div><div class="st">Funding rail</div><div class="sd" id="acct-funding">—</div></div><span class="chip pend" id="acct-funding-chip">PENDING</span></div>
-            <div class="setting-row"><div><div class="st">Device authorizer</div><div class="sd" id="acct-authorizer">—</div></div></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="view" id="view-contacts">
-        <div class="card">
-          <h2>Saved contacts</h2>
-          <div class="contact-form">
-            <div><label style="margin-top:0">Name</label><input id="contact-name" placeholder="Joseph Otieno" /></div>
-            <div><label style="margin-top:0">Destination</label><input id="contact-dest" placeholder="+254… or IBAN" /></div>
-            <button id="btn-add-contact">Save</button>
-          </div>
-          <div id="contact-list"><div class="empty">No saved contacts yet</div></div>
-        </div>
-      </section>
-
-      <section class="view" id="view-settings">
-        <div class="split-grid">
-          <div class="card">
-            <h2>Security</h2>
-            <div class="setting-row"><div><div class="st">Passkey</div><div class="sd" id="set-passkey">—</div></div></div>
-            <div class="setting-row"><div><div class="st">This phone</div><div class="sd" id="set-device">—</div></div></div>
-            <div class="setting-row"><div><div class="st">Approval rules</div><div class="sd" id="set-wallet-policy">—</div></div></div>
-            <div class="setting-row"><div><div class="st">Recovery</div><div class="sd" id="set-recovery">—</div></div><button class="ghost" id="btn-recovery-start">Start</button></div>
-            <div class="error hidden" role="alert" id="recovery-err"></div>
-            <div class="setting-row"><div><div class="st">Session</div><div class="sd">Stored only in this browser.</div></div><button class="ghost" id="btn-signout">Sign out</button></div>
-          </div>
-        </div>
       </section>
     </main>
-
-    <div class="rail">
-      <div class="card" id="send-card">
-        <h2>Send money</h2>
-        <div id="step-quote">
-          <!-- step A: amount + destination -->
-          <div id="send-dest">
-            <label style="margin-top:0">You send</label>
-            <div class="bigamount"><span id="amount-cur">€</span><input id="send-amount" value="100" inputmode="decimal" /></div>
-            <label>Where are you sending it?</label>
-            <div class="dest-grid" id="dest-grid"></div>
-            <div class="error hidden" role="alert" id="dest-err"></div>
-          </div>
-
-          <!-- step B: delivery options, best first -->
-          <div id="send-options" class="hidden">
-            <div class="stepnav"><button type="button" class="linkbtn" id="back-dest"><span aria-hidden="true">‹</span> Amount</button><span id="opt-title"></span></div>
-            <div id="opt-list"></div>
-          </div>
-
-          <!-- step C: recipient details + quote summary -->
-          <div id="send-details" class="hidden">
-            <div class="stepnav"><button type="button" class="linkbtn" id="back-options"><span aria-hidden="true">‹</span> Delivery options</button><span id="det-title"></span></div>
-            <div class="quote" id="quote-box" style="border-top:0;padding-top:0;margin-top:.2rem">
-              <div class="qrow" id="row-mid"><span>Mid-market rate</span><span class="dotfill"></span><span id="q-mid"></span></div>
-              <div class="qrow" id="row-rate"><span>Your rate <span class="rate-badge" id="q-margin"></span></span><span class="dotfill"></span><span id="q-rate"></span></div>
-              <div class="qrow"><span>Fixed fee</span><span class="dotfill"></span><span id="q-fee"></span></div>
-              <div class="qrow total"><span id="total-label">Recipient gets</span><span class="val" id="q-recv"></span></div>
-              <!-- What the sender actually gets per EUR, fee included. Without
-                   it a small send on a rail with a fee looks like a broken
-                   rate: a €0.99 fee is a fifth of a €5 transfer, so the
-                   itemised rows all look fine while the outcome does not. -->
-              <div class="qrow" id="row-effective"><span id="q-eff-label">Effective rate</span><span class="dotfill"></span><span id="q-eff"></span></div>
-              <div class="row2" style="margin-top:.9rem" id="recipient-row">
-                <div><label style="margin-top:0">Recipient name</label><input id="rec-name" placeholder="Joseph Otieno" /></div>
-                <div id="field-phone"><label style="margin-top:0">Phone</label><input id="rec-phone" placeholder="+254 7xx…" /></div>
-                <div id="field-iban" class="hidden"><label style="margin-top:0">Recipient IBAN</label><input id="rec-iban" placeholder="DE89 3704 0044 0532 0130 00" /></div>
-              </div>
-              <button class="wide" id="btn-send">Send now</button>
-            </div>
-            <div class="error hidden" role="alert" id="send-err"></div>
-          </div>
-        </div>
-
-        <div id="step-progress" class="hidden">
-          <div class="timeline" id="timeline" aria-live="polite"></div>
-          <div class="pickup hidden" id="pickup-box">
-            <div class="plabel">MoneyGram pickup reference</div>
-            <div class="code" id="t-ref"></div>
-            <div class="pnote"><span id="p-note-text"></span> <b id="p-kes"></b><span id="p-links"></span></div>
-            <button class="ghost hidden" style="margin-top:.9rem" id="btn-refresh-payout">Refresh MoneyGram status</button>
-          </div>
-          <div class="pickup hidden" id="sepa-box" style="border-color:rgba(176,109,245,.45);background:rgba(176,109,245,.06)">
-            <div class="plabel" style="color:var(--acc2)">SEPA bank payout</div>
-            <div class="code" id="sepa-status" style="font-size:1.15rem;letter-spacing:.04em;color:var(--acc2);text-shadow:none"></div>
-            <div class="pnote" id="sepa-note"></div>
-          </div>
-          <div class="paidbox hidden" id="paid-box">
-            <div class="check" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg></div>
-            <div class="pt">Cash collected</div>
-            <div class="pd" id="paid-note"></div>
-          </div>
-          <div class="pickup hidden" id="refund-box" style="border-color:rgba(245,109,109,.45);background:rgba(245,109,109,.06)">
-            <div class="pt" id="refund-title" style="color:var(--red)">Payout couldn't be completed</div>
-            <div class="pd" id="refund-note"></div>
-          </div>
-          <button class="ghost wide hidden" id="btn-again">Send another transfer</button>
-          <button class="ghost wide hidden" id="btn-check-activity">Check Transactions</button>
-        </div>
-      </div>
-    </div>
-
 </section>
 
 <script type="importmap">

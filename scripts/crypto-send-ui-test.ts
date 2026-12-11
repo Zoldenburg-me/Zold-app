@@ -142,7 +142,6 @@ await t("a crypto send is a row in Activity, phone and desktop, and opens its re
   assert.match(row, /SENT/);
   assert.match(row, /href="#send\/wallet-done\/s2"/);
   assert.match(flat(run(`phDeskTxRow(hist[0])`)), /alice\.eth.*−12\.50 EURe/);
-  assert.match(flat(run(`histRow(hist[0])`)), /alice\.eth/);
   assert.equal(run(`phFiltered("out", "alice").length`), 1, "found by name under Money out");
   assert.match(flat(run(`PH["send/wallet-done"].html("s2")`)), /Sent.*0xcd/);
 });

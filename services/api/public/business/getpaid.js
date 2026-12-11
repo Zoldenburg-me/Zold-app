@@ -12,8 +12,8 @@
 import { $, Z, api, cap, day, esc, eur, org, roleCan, view } from "./core.js";
 import { META, RENDER } from "./views.js";
 
-const MAKES_LINKS = new Set(["owner", "admin", "payer"]); // invoices.manage
-const EDITS_PAGE = new Set(["owner", "admin"]); // org.update
+const makesLinks = () => roleCan(org.role, "invoices"); // invoices.manage
+const editsPage = () => roleCan(org.role, "profile"); // org.update
 const TABS = [["open", "Open"], ["paid", "Paid"], ["all", "All"]];
 const DAY_MS = 86400000;
 
@@ -22,7 +22,7 @@ const gp = { tab: "open" };
 /** Why this person cannot make a link, or "" when they can: the API's own
  *  verdict (`payLink` on GET payment-requests), never worked out here. */
 function linkBlock(payLink) {
-  if (!MAKES_LINKS.has(org.role)) return "";
+  if (!makesLinks()) return "";
   if (!payLink) return "Payment links couldn’t load. Open Get paid again to retry.";
   return payLink.allowed ? "" : payLink.reason || "You can’t make payment links here.";
 }
@@ -33,7 +33,7 @@ function linkBlock(payLink) {
 function pageFix(payLink, page) {
   const code = payLink?.code;
   if (code !== "NO_PAGE" && code !== "NO_COMPANY_PAGE") return "";
-  if (org.type === "business" && EDITS_PAGE.has(org.role) && page?.ready) {
+  if (org.type === "business" && editsPage() && page?.ready) {
     return `<button type="button" class="z-btn z-btn--secondary z-btn--sm" data-act="org-page">${Z.icon("add")}<span>Set up the page</span></button>`;
   }
   if (code !== "NO_PAGE") return "";
@@ -44,7 +44,7 @@ function headerActions(block) {
   const invoice = cap("invoices").allowed && roleCan(org.role, "invoices")
     ? `<button type="button" class="z-btn z-btn--secondary" data-act="issue-invoice">${Z.icon("receipt_long")}<span>Issue invoice</span></button>`
     : "";
-  if (!MAKES_LINKS.has(org.role)) return invoice;
+  if (!makesLinks()) return invoice;
   const link = block
     ? `<button type="button" class="z-btn z-btn--secondary" disabled aria-describedby="gp-why">${Z.icon("add_link")}<span>New payment link</span></button>`
     : `<button type="button" class="z-btn z-btn--primary" data-act="new-pay-link">${Z.icon("add_link")}<span>New payment link</span></button>`;
@@ -90,7 +90,7 @@ function linksSection(links, block, fix) {
   const row = (r) => {
     const amount = typeof r.amountEur === "number" ? eur(r.amountEur) : "Any amount";
     // Cancel only before anyone has paid: the server refuses after.
-    const cancel = r.state === "OPEN" && !r.payments?.length && MAKES_LINKS.has(org.role)
+    const cancel = r.state === "OPEN" && !r.payments?.length && makesLinks()
       ? ` <button type="button" class="z-link-btn" data-act="cancel-link" data-id="${esc(r.id)}">Cancel<span class="z-sr"> ${esc(linkTitle(r))}</span></button>`
       : "";
     const copy = r.state === "OPEN"
@@ -109,7 +109,7 @@ function linksSection(links, block, fix) {
 }
 
 function pageCard(page) {
-  const mayEdit = EDITS_PAGE.has(org.role);
+  const mayEdit = editsPage();
   if (!page) return "";
   const p = page.paymentPage;
   if (!p) {

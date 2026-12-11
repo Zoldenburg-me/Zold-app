@@ -92,13 +92,9 @@
 
   /* A button that looks like an inline link. These were href-less <a>s, which
      a keyboard cannot reach; the element changed, the look did not. */
-  .linkbtn {
-    display: inline; padding: 0; margin: 0; border: 0; border-radius: 0;
-    background: none; color: inherit; font: inherit; font-weight: inherit;
-    text-align: inherit; cursor: pointer; transition: none;
-  }
-  .linkbtn:hover { filter: none; }
-  .linkbtn:active { transform: none; }
+  
+
+
 
   /* Read by screen readers, not drawn. */
   .sr-only {
@@ -129,13 +125,10 @@
   .rec-warn b { font-weight: 700; }
 
   /* Shared with the dashboard's #kyc-card — left as it was on purpose. */
-  .kyc-status {
-    margin-top: 1rem; padding: .85rem .95rem; border-radius: 10px;
-    background: rgba(245, 166, 35, 0.06); border: 1px solid rgba(245, 166, 35, 0.3);
-  }
-  .kyc-status .ks { font-size: .72rem; color: var(--amber); font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
-  .kyc-status .kt { margin-top: .2rem; font-size: .95rem; font-weight: 700; }
-  .kyc-status .kd { margin-top: .25rem; font-size: .8rem; color: var(--muted); }
+  
+
+
+
 
   /* ---------- app shell ---------- */
   #dashboard { display: none; grid-template-columns: 210px 1fr 375px; min-height: 100vh; }
@@ -145,16 +138,10 @@
     position: sticky; top: 0; height: 100vh;
     background: var(--side-bg); border-right: 1px solid var(--border);
   }
-  .side .logo { display: flex; align-items: center; gap: .5rem; font-weight: 700; font-size: 1.05rem; padding: .3rem .5rem .9rem; }
-  .side .logo .tri { color: var(--acc); }
-  .userpill {
-    display: none; align-items: center; gap: .55rem; padding: .5rem .6rem; margin-bottom: .85rem;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; font-size: .83rem; font-weight: 600;
-  }
-  .userpill .avatar {
-    width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none;
-    background: var(--acc); font-weight: 700; font-size: .78rem; color: var(--z-bg);
-  }
+
+
+
+
   .nav { display: grid; gap: .1rem; }
   .nav a {
     display: flex; align-items: center; gap: .6rem; padding: .52rem .6rem; border-radius: 8px;
@@ -174,36 +161,26 @@
     background: var(--panel2); border: 1px solid var(--border); border-radius: var(--z-radius-control);
     padding: .48rem 1rem; color: var(--faint); font-size: .84rem;
   }
-  .net-chip { font-size: .75rem; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: .38rem .85rem; background: var(--panel2); }
+
   .view { display: none; }
   .view.active { display: block; animation: rise .22s ease; }
-  .split-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-  .metric-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem; margin-bottom: 1rem; }
-  .metric {
-    background: var(--panel2); border: 1px solid var(--border); border-radius: 8px;
-    padding: .85rem; min-width: 0;
-  }
-  .metric .mk { color: var(--faint); font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-  .metric .mv { margin-top: .25rem; font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+
+
+
+
   .toolbar { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-bottom: .85rem; }
-  .filter-btn { padding: .38rem .7rem; background: var(--row); color: var(--muted); border: 1px solid var(--border2); font-size: .74rem; }
-  .filter-btn.active { color: var(--text); border-color: rgba(237, 24, 141, .5); background: rgba(237, 24, 141, .1); }
-  .info-list { display: grid; gap: .15rem; }
-  .contact-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: .7rem; align-items: end; margin-bottom: .9rem; }
-  .contact-card {
-    display: flex; justify-content: space-between; align-items: center; gap: .8rem;
-    background: var(--panel2); border: 1px solid var(--border); border-radius: 8px;
-    padding: .75rem .85rem; margin-bottom: .5rem;
-  }
-  .contact-card .cn { font-weight: 700; }
-  .contact-card .cd { color: var(--faint); font-size: .72rem; margin-top: .1rem; }
-  .setting-row {
-    display: flex; justify-content: space-between; gap: 1rem; align-items: center;
-    padding: .75rem 0; border-top: 1px solid var(--border);
-  }
-  .setting-row:first-child { border-top: 0; padding-top: 0; }
-  .setting-row .st { font-weight: 700; }
-  .setting-row .sd { color: var(--muted); font-size: .76rem; margin-top: .15rem; }
+
+
+
+
+
+
+
+
+
+
+
 
   .rail { padding: 1.25rem 1.4rem 2rem 0; }
 
@@ -211,28 +188,13 @@
     #dashboard { grid-template-columns: 210px 1fr; }
     .rail { grid-column: 2; padding: 0 1.5rem 2rem 1.5rem; }
   }
-  /* Below the split, the hero is dropped rather than stacked underneath: on a
-     phone it would push the actual form off the first screen, and this is a
-     product people will mostly open on a phone. */
-  /* Between the phone breakpoint and the full split the hero column is
-     narrow, so its copy is scaled with it instead of wrapping into a tower. */
-
-  /* Phones. Every control reaches 44px so a thumb lands on it, text inputs
-     are 16px so iOS does not zoom the page on focus, and the form is pinned
-     to the top rather than vertically centred — a centred form jumps when the
-     keyboard opens and pushes the field being typed into off screen. */
-  @media (max-width: 600px) {
-
-    .btn-primary-lite { min-height: 48px; }
-
-  }
   @media (max-width: 860px) {
     #dashboard { grid-template-columns: 1fr; }
     .side { display: none; }
     .rail, .main { grid-column: 1; }
     .rail { padding: 0 1.4rem 2rem; }
-    .split-grid, .metric-row, .contact-form { grid-template-columns: 1fr; }
-    .contact-form button { width: 100%; }
+
+
   }
 
   /* ---------- cards ---------- */
@@ -244,17 +206,17 @@
 
   /* account card (portfolio) */
   .acct { position: relative; overflow: hidden; }
-  .acct .acct-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+
   .acct .label { font-size: .78rem; color: var(--muted); font-weight: 500; }
   .amount { font-size: 2.4rem; font-weight: 700; letter-spacing: -.02em; margin: .3rem 0 .25rem; font-variant-numeric: tabular-nums; }
-  .amount .cur { font-size: 1.2rem; color: var(--muted); font-weight: 600; margin-right: .15rem; }
+
   .chip { padding: .16rem .6rem; border-radius: 999px; font-size: .68rem; font-weight: 600; letter-spacing: .03em; }
-  .chip.eur { background: rgba(237, 24, 141, 0.12); color: #ff7cc0; border: 1px solid rgba(237, 24, 141, 0.4); }
+
   .chip.ok { background: rgba(61, 214, 140, 0.1); color: var(--green); border: 1px solid rgba(61, 214, 140, 0.35); }
-  .chip.pend { background: rgba(245, 166, 35, 0.1); color: var(--amber); border: 1px solid rgba(245, 166, 35, 0.3); }
+
   .chip.err { background: var(--z-amber-tint); color: var(--red); border: 1px solid var(--z-amber-border); }
   .chip.review { background: var(--z-pink-tint); color: var(--z-pink-soft); border: 1px solid var(--z-pink-border); }
-  .spark { flex: none; }
+
   .detail { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .5rem 0; border-top: 1px solid var(--border); margin-top: .1rem; }
   .detail .k { font-size: .68rem; color: var(--faint); font-weight: 600; letter-spacing: .06em; white-space: nowrap; }
   .detail .v { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -265,80 +227,64 @@
   .copybtn:hover { color: var(--text); background: #202026; filter: none; }
 
   /* history — Valerium transaction list */
-  .hitem {
-    display: flex; align-items: center; gap: .7rem; padding: .6rem .65rem; border-radius: 10px;
-    font-size: .85rem; background: var(--panel2); margin-bottom: .45rem; border: 1px solid var(--border);
-  }
-  .hitem .hic { width: 32px; height: 32px; flex: none; border-radius: 8px; display: grid; place-items: center; background: var(--row); border: 1px solid var(--border2); font-size: .92rem; }
-  .hitem .hmain { flex: 1; min-width: 0; }
-  .hitem .hn { font-weight: 600; font-size: .84rem; }
-  .hitem .hs { font-size: .7rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hitem .hamt { text-align: right; font-weight: 600; color: var(--acc); font-variant-numeric: tabular-nums; }
-  .hitem .hst { font-size: .63rem; font-weight: 700; text-align: right; letter-spacing: .04em; }
+  
+
+
+
+
+
+
   .empty { color: var(--faint); font-size: .84rem; text-align: center; padding: .9rem 0; }
 
   /* ---------- destination-first send flow ---------- */
-  .dest-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; }
-  .dest-btn {
-    background: var(--panel2); border: 1px solid var(--border2); border-radius: 10px;
-    padding: .9rem .4rem .8rem; text-align: center; color: var(--muted); font-weight: 500; font-size: .8rem;
-  }
-  .dest-btn .df { font-size: 1.55rem; display: block; margin-bottom: .3rem; }
-  .dest-btn:hover { border-color: var(--acc); color: var(--text); filter: none; }
-  .stepnav { display: flex; align-items: baseline; gap: .7rem; margin-bottom: .9rem; font-size: .8rem; }
-  .stepnav a, .stepnav .linkbtn { color: var(--acc); cursor: pointer; text-decoration: none; font-weight: 600; white-space: nowrap; }
-  .stepnav span { color: var(--faint); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .stepnav .linkbtn span { color: inherit; font-weight: inherit; }
-  .opt-card {
-    display: flex; gap: .8rem; align-items: center; width: 100%; text-align: left;
-    background: var(--panel2); border: 1px solid var(--border2); border-radius: 10px;
-    padding: .9rem .95rem; margin-bottom: .55rem; color: var(--text);
-  }
-  .opt-card:hover { border-color: var(--acc); filter: none; }
-  .opt-card .oi { font-size: 1.3rem; flex: none; }
-  .opt-card .om { flex: 1; min-width: 0; }
-  .opt-card .ol { font-weight: 600; font-size: .88rem; display: flex; gap: .5rem; align-items: center; }
-  .opt-card .od { font-size: .7rem; color: var(--faint); }
-  .opt-card .ov { text-align: right; flex: none; }
-  .opt-card .oa { font-weight: 700; color: var(--green); font-size: .95rem; font-variant-numeric: tabular-nums; }
-  .opt-card .of { font-size: .65rem; color: var(--faint); }
-  .opt-card.disabled { opacity: .45; cursor: default; }
-  .opt-card.disabled:hover { border-color: var(--border2); }
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
   .badge { font-size: .57rem; font-weight: 700; letter-spacing: .06em; padding: .12rem .45rem; border-radius: 999px; background: rgba(61, 214, 140, 0.12); color: var(--green); border: 1px solid rgba(61, 214, 140, 0.3); }
   .badge.soon { background: rgba(245, 166, 35, 0.1); color: var(--amber); border-color: rgba(245, 166, 35, 0.3); }
 
-  .bigamount {
-    display: flex; align-items: center; gap: .45rem; background: var(--panel2);
-    border: 1px solid var(--border2); border-radius: 10px; padding: .4rem .9rem;
-  }
-  .bigamount:focus-within { border-color: var(--acc); box-shadow: 0 0 0 3px rgba(237, 24, 141, 0.12); }
-  .bigamount span { font-size: 1.3rem; font-weight: 600; color: var(--muted); }
-  .bigamount input { border: 0; background: transparent; font-size: 1.8rem; font-weight: 700; padding: .28rem 0; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
-  .bigamount input:focus { box-shadow: none; }
+
+
+
+
+
 
   .quote { margin-top: 1rem; border-top: 1px dashed var(--border2); padding-top: .85rem; animation: rise .3s ease; }
-  .qrow { display: flex; justify-content: space-between; font-size: .85rem; padding: .26rem 0; color: var(--muted); }
-  .qrow .dotfill { flex: 1; border-bottom: 1px dotted var(--border2); margin: 0 .55rem .32rem; }
-  .qrow.total { color: var(--text); font-weight: 600; font-size: .95rem; margin-top: .3rem; }
-  .qrow.total .val { color: var(--green); font-size: 1.2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .rate-badge { display: inline-block; font-size: .67rem; color: #ff7cc0; background: rgba(237, 24, 141, 0.1); border: 1px solid rgba(237, 24, 141, 0.3); border-radius: 999px; padding: .08rem .5rem; margin-left: .35rem; }
+
+
+
+
+
 
   /* timeline */
   .timeline { margin-top: .3rem; }
-  .tstep { display: flex; gap: .8rem; opacity: 0; transform: translateY(6px); transition: opacity .4s, transform .4s; }
-  .tstep.show { opacity: 1; transform: none; }
-  .tstep .rail2 { display: flex; flex-direction: column; align-items: center; }
-  .tstep .node {
-    width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none;
-    background: var(--panel2); border: 2px solid var(--border2); font-size: .68rem; transition: all .3s;
-  }
-  .tstep.done .node { border-color: var(--green); background: rgba(61, 214, 140, 0.1); }
-  .tstep.active .node { border-color: var(--acc2); animation: pulse 1.2s infinite; }
-  .tstep .line { width: 2px; flex: 1; min-height: 16px; background: var(--border2); margin: 3px 0; }
-  .tstep:last-child .line { display: none; }
-  .tstep .body { padding-bottom: .95rem; min-width: 0; }
-  .tstep .t { font-size: .85rem; font-weight: 600; }
-  .tstep .d { font-size: .7rem; color: var(--faint); font-family: ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px; }
+
+
+
+
+
+
+
+
+
+
+
   @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 var(--z-pink-border); } 50% { box-shadow: 0 0 0 7px rgba(237, 24, 141, 0); } }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
@@ -347,19 +293,16 @@
     margin-top: 1rem; text-align: center; border: 1.5px dashed rgba(245, 166, 35, 0.45); border-radius: var(--radius);
     padding: 1.15rem 1rem; background: rgba(245, 166, 35, 0.05); animation: rise .4s ease;
   }
-  .pickup .plabel { font-size: .68rem; letter-spacing: .13em; text-transform: uppercase; color: var(--amber); font-weight: 700; }
+
   .pickup .code { font-size: 2rem; font-weight: 700; letter-spacing: .28em; color: var(--amber); margin: .32rem 0 .18rem; }
-  .pickup .pnote { font-size: .78rem; color: var(--muted); }
-  .paidbox {
-    margin-top: 1rem; text-align: center; padding: 1.15rem; border-radius: var(--radius);
-    background: rgba(61, 214, 140, 0.06); border: 1px solid rgba(61, 214, 140, 0.3); animation: rise .4s ease;
-  }
-  .paidbox .check { width: 50px; height: 50px; margin: 0 auto .45rem; border-radius: 50%; background: rgba(61, 214, 140, 0.12); display: grid; place-items: center; }
-  .paidbox .check svg { stroke: var(--green); stroke-width: 3; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-  .paidbox .check svg path { stroke-dasharray: 30; stroke-dashoffset: 30; animation: draw .6s .2s ease forwards; }
+
+
+
+
+
   @keyframes draw { to { stroke-dashoffset: 0; } }
-  .paidbox .pt { font-weight: 700; font-size: 1rem; color: var(--green); }
-  .paidbox .pd { font-size: .8rem; color: var(--muted); }
+
+
 
   /* ==========================================================================
      MOBILE APP — "Noir"
@@ -430,7 +373,7 @@
   }
   #dashboard.m-on .view { padding: 0; }
 
-  .m-fig { font-variant-numeric: tabular-nums; }
+
   .m-mono {
     font: 500 9.5px var(--m-mono); letter-spacing: .14em;
     text-transform: uppercase; color: var(--m-faint);
@@ -438,15 +381,10 @@
 
   /* ---------- header ---------- */
   .m-head { display: flex; align-items: center; gap: 11px; height: 64px; }
-  .m-initials {
-    width: 38px; height: 38px; border-radius: 10px; flex: none;
-    background: var(--m-pink-tint); border: 1px solid var(--m-pink-border);
-    display: grid; place-items: center; color: var(--m-pink);
-    font: 600 13px var(--m-display); letter-spacing: .04em;
-  }
+
   .m-head .m-name { font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: #fff; }
-  .m-head .m-status { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 11px; }
-  .m-dot { width: 5px; height: 5px; border-radius: 50%; }
+
+
   /* padding: 0 overrides the base button's .6rem 1.1rem, which left a content
      box narrower than the icon and pushed the arrow off-centre. */
   .m-iconbtn {
@@ -457,75 +395,52 @@
   .m-iconbtn:hover { border-color: var(--m-line-strong); color: #fff; filter: none; }
 
   /* ---------- KYC banner ---------- */
-  .m-kyc-banner {
-    width: 100%; text-align: left; display: flex; gap: 12px; align-items: center;
-    background: var(--m-pink-tint); border: 1px solid var(--m-pink-border);
-    border-radius: 10px; padding: 13px 14px; margin-bottom: 14px;
-    color: #fff; cursor: pointer; min-height: 56px; font-family: inherit;
-  }
-  .m-kyc-banner:hover { border-color: var(--m-pink); filter: none; }
+  
+
 
   /* ---------- the safe card ----------
      The bloom is the signature and is the only glow besides the Send button. */
-  .m-safe { position: relative; border-radius: 12px; border: 1px solid var(--m-line); background: #000; overflow: hidden; }
-  .m-safe::before {
-    content: ""; position: absolute; left: 50%; top: -96px; transform: translateX(-50%);
-    width: 300px; height: 150px; border-radius: 50%;
-    background: rgba(255, 45, 139, .20); filter: blur(60px); pointer-events: none;
-  }
-  .m-safe-body { position: relative; padding: 18px 16px 14px; }
-  .m-safe-top { display: flex; align-items: center; justify-content: space-between; }
-  .m-safe-label { display: flex; align-items: center; gap: 6px; font: 500 10px var(--m-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--m-dim); }
-  .m-chip-eure {
-    font: 500 10px var(--m-mono); letter-spacing: .1em; padding: 3px 7px; border-radius: 6px;
-    border: 1px solid var(--m-pink-border); color: var(--m-pink-soft); background: var(--m-pink-tint);
-  }
-  .m-balance { display: flex; align-items: baseline; gap: 4px; margin-top: 12px; }
-  .m-balance .cur { font: 500 22px var(--m-display); color: var(--m-faint); }
-  .m-balance .amt { font: 600 42px/1 var(--m-display); letter-spacing: -.03em; color: #fff; }
-  .m-addr {
-    display: flex; align-items: center; gap: 7px; margin-top: 12px; padding: 6px 9px;
-    border-radius: 8px; background: var(--m-sunken); border: 1px solid var(--m-line);
-    cursor: pointer; color: var(--m-dim); font: 400 11px var(--m-mono); letter-spacing: .02em;
-  }
-  .m-addr:hover { border-color: var(--m-line-strong); color: #fff; filter: none; }
-  .m-addr .k { color: var(--m-faint); }
-  .m-split { position: relative; display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--m-highest); }
-  .m-split > div { padding: 12px 16px; }
-  .m-split > div + div { border-left: 1px solid var(--m-highest); }
-  .m-split .v { font: 600 16px var(--m-display); margin-top: 4px; color: #fff; }
-  .m-split .v.dim { color: var(--m-dim); }
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
   /* ---------- action bar ---------- */
-  .m-actions { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 8px; margin-top: 14px; }
-  .m-actions button {
-    display: flex; align-items: center; justify-content: center; gap: 7px;
-    min-height: 52px; border-radius: 10px; cursor: pointer; font-family: inherit;
-  }
-  .m-btn-send { background: var(--m-pink); border: 0; color: #fff; font: 600 14px Inter, sans-serif; letter-spacing: .01em; box-shadow: var(--m-glow); }
-  .m-btn-send:hover { background: var(--m-pink-hover); filter: none; }
-  .m-btn-quiet { background: var(--m-surface); border: 1px solid var(--m-line); color: #fff; font: 500 13px Inter, sans-serif; }
-  .m-btn-quiet:hover { border-color: var(--m-line-strong); background: var(--m-raised); filter: none; }
-  .m-btn-quiet .material-symbols-rounded { color: var(--m-dim); font-size: 18px; }
+  
+
+
+
+
+
+
 
   /* ---------- tiles ---------- */
   /* Two columns. When the count is odd the last tile spans both, so it does
      not sit next to an empty half. Keyed on position so it keeps working as
      tiles are added; a rule naming one tile would stay on after a fourth
      arrives. */
-  .m-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-  .m-tiles > :last-child:nth-child(odd) { grid-column: 1 / -1; }
-  .m-tile {
-    text-align: left; padding: 13px 14px; border-radius: 12px; background: var(--m-surface);
-    border: 1px solid var(--m-line); color: #fff; cursor: pointer; min-height: 98px;
-    display: flex; flex-direction: column; font-family: inherit;
-  }
-  .m-tile:hover { border-color: var(--m-line-strong); filter: none; }
-  .m-tile[disabled] { cursor: default; opacity: 1; }
-  .m-tile[disabled]:hover { border-color: var(--m-line); }
-  .m-tile-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .m-tile .ttl { font: 600 15px Inter, sans-serif; margin-top: auto; }
-  .m-tile .sub { font-size: 11px; color: var(--m-dim); margin-top: 3px; }
+  
+
+
+
+
+
+
+
+
   .m-tag {
     font: 600 9px var(--m-mono); letter-spacing: .1em; padding: 2px 6px; border-radius: 5px;
     border: 1px solid var(--m-line-strong); color: var(--m-dim); white-space: nowrap;
@@ -534,18 +449,12 @@
   .m-tag.on { background: var(--m-mint-tint); border-color: var(--m-mint-border); color: var(--m-mint); }
 
   /* ---------- dismissible notice ---------- */
-  .m-notice { margin-top: 8px; border-radius: 12px; border: 1px solid var(--m-line); background: var(--m-sunken); padding: 14px; position: relative; }
-  .m-notice .x {
-    position: absolute; top: 9px; right: 9px; width: 26px; height: 26px; border-radius: 7px;
-    background: transparent; border: 0; color: var(--m-faint); cursor: pointer; display: grid; place-items: center;
-  }
-  .m-notice .x:hover { background: var(--m-raised); color: #fff; filter: none; }
-  .m-notice .body { font-size: 11.5px; color: var(--m-dim); margin-top: 6px; max-width: 250px; line-height: 1.6; }
-  .m-notice .cta {
-    margin-top: 11px; padding: 0 14px; min-height: 34px; border-radius: 8px; background: transparent;
-    border: 1px solid var(--m-pink-border); color: var(--m-pink); font: 600 12px Inter, sans-serif; cursor: pointer;
-  }
-  .m-notice .cta:hover { background: var(--m-pink-tint); border-color: var(--m-pink); filter: none; }
+  
+
+
+
+
+
 
   /* ---------- activity rows ---------- */
   .m-sec { display: flex; align-items: center; justify-content: space-between; margin: 22px 0 2px; }
@@ -558,11 +467,7 @@
     padding: 12px 2px; color: #fff; cursor: pointer; min-height: 62px; font-family: inherit;
   }
   .m-row:hover { background: rgba(255, 255, 255, .025); filter: none; }
-  .m-row .cc {
-    width: 34px; height: 34px; flex: none; border-radius: 9px; background: var(--m-surface);
-    border: 1px solid var(--m-line); display: grid; place-items: center;
-    font: 500 10px var(--m-mono); letter-spacing: .06em; color: var(--m-dim);
-  }
+
   .m-row .who { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .m-row .sub { font-size: 11px; color: var(--m-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .m-row .amt { font: 600 13.5px var(--m-display); }
@@ -584,11 +489,8 @@
     color: var(--m-dim); font: 500 12px Inter, sans-serif;
   }
   .m-nav button:hover { filter: none; color: #fff; }
-  .m-nav .ind {
-    width: 56px; height: 28px; border-radius: 8px; display: grid; place-items: center;
-    transition: background .2s ease;
-  }
-  .m-nav button.active .ind { background: var(--m-raised); }
+
+
   .m-nav button.active { color: #fff; }
   .m-nav .material-symbols-rounded { font-size: 24px; }
   .m-nav .brand { color: var(--m-pink); font: 400 22px Inter, sans-serif; line-height: 1; }
@@ -604,98 +506,64 @@
   #dashboard.m-on[data-msub="payment"] .m-subhead { display: flex; }
 
   /* ---------- pay hub ---------- */
-  #dashboard.m-on[data-msub="pay"] #m-pay-screen { display: block; }
+  
 
   /* Rail tiles. Same 12px card as the dashboard's vault/Plus pair, so a rail
      and a product read as the same kind of object. */
-  .m-rails { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
-  .m-rail {
-    text-align: left; padding: 13px 14px; border-radius: 12px; background: var(--m-surface);
-    border: 1px solid var(--m-line); color: #fff; cursor: pointer; min-height: 112px;
-    display: flex; flex-direction: column; gap: 10px; font-family: inherit;
-  }
-  .m-rail:hover { border-color: var(--m-line-strong); filter: none; }
-  .m-rail .material-symbols-rounded { font-size: 20px; color: var(--m-dim); }
-  .m-rail .t { margin-top: auto; font-size: 13.5px; font-weight: 600; }
-  .m-rail .d { font-size: 11px; color: var(--m-faint); margin-top: 3px; }
+  
+
+
+
+
+
   /* One live rail carries the accent, as the design gives one tile a pink
      fill. It is Bank rather than Zold because Zold-to-Zold does not exist. */
-  .m-rail.go { background: var(--m-pink); border-color: var(--m-pink); box-shadow: var(--m-glow); }
-  .m-rail.go:hover { background: var(--m-pink-hover); border-color: var(--m-pink-hover); }
-  .m-rail.go .material-symbols-rounded { color: rgba(255, 255, 255, .85); }
-  .m-rail.go .d { color: rgba(255, 255, 255, .8); }
-  .m-rail.off { cursor: default; opacity: .55; }
-  .m-rail.off:hover { border-color: var(--m-line); }
-  .m-rail .m-tag { align-self: flex-start; }
+  
+
+
+
+
+
+
 
   /* Recent recipients. The mockups use 56px circles; squares at 10px, per the
      design spec's "avatars-as-squares" and "50% only for status dots". */
-  .m-avrow { display: flex; gap: 10px; overflow-x: auto; padding: 4px 0 6px; }
-  .m-av {
-    flex: none; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 7px;
-    background: none; border: 0; cursor: pointer; padding: 0; color: #fff; font-family: inherit;
-  }
-  .m-av .sq {
-    width: 48px; height: 48px; border-radius: 10px; background: var(--m-surface);
-    border: 1px solid var(--m-line); display: grid; place-items: center;
-    font: 600 14px var(--m-display); letter-spacing: .04em; color: var(--m-dim);
-  }
-  .m-av:hover .sq { border-color: var(--m-line-strong); color: #fff; }
-  .m-av .nm { font-size: 10.5px; color: var(--m-faint); max-width: 60px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  
+
+
+
+
 
   /* ---------- send flow ---------- */
-  #dashboard.m-on[data-msub="country"] #m-country-screen,
-  #dashboard.m-on[data-msub="method"] #m-method-screen,
-  #dashboard.m-on[data-msub="amount"] #m-amount-screen,
-  #dashboard.m-on[data-msub="recipient"] #m-recipient-screen,
-  #dashboard.m-on[data-msub="progress"] #m-progress-screen { display: block; }
+  
 
-  .m-search {
-    display: flex; align-items: center; gap: 12px; padding: 0 16px;
-    border-radius: 12px; background: var(--m-raised); margin-bottom: 8px;
-  }
-  .m-search input {
-    flex: 1; min-height: 56px; background: transparent; border: 0; outline: none;
-    color: #fff; font-size: 16px; font-family: inherit; letter-spacing: .5px; padding: 0;
-  }
-  .m-search input:focus { box-shadow: none; }
+
+
+
   /* The input drops its own outline, so the row shows focus instead. */
-  .m-search:focus-within { box-shadow: inset 0 0 0 2px var(--m-pink); }
-  .m-h2row { display: flex; align-items: center; gap: 8px; height: 64px; }
-  .m-h2 { font-size: 22px; font-weight: 400; }
-  .m-chiprow { display: flex; gap: 8px; margin-top: 12px; }
-  .m-chip {
-    font-size: 11px; font-weight: 500; letter-spacing: .5px; padding: 6px 12px;
-    border-radius: 8px; border: 1px solid var(--m-line); color: var(--m-dim);
-  }
-  .m-chip.on { background: var(--m-pink-tint); border-color: var(--m-pink-border); color: var(--m-pink-soft); }
-  .m-kick { font-size: 12px; font-weight: 500; letter-spacing: .5px; text-transform: uppercase; color: var(--m-dim); }
+  
 
-  .m-amountline {
-    display: flex; align-items: baseline; gap: 8px; margin-top: 16px;
-    padding: 0 4px 12px; border-bottom: 2px solid var(--m-pink);
-  }
-  .m-amountline .cur { font-size: 32px; font-weight: 400; color: var(--m-dim); }
-  .m-amountline input {
-    flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: #fff;
-    font-size: 45px; font-weight: 400; letter-spacing: -1px; font-variant-numeric: tabular-nums;
-    font-family: inherit; padding: 0;
-  }
-  .m-amountline input:focus { box-shadow: none; }
+  .m-h2 { font-size: 22px; font-weight: 400; }
+
+
+
+
+
+
+
+
+
   /* The underline is always pink, so focus thickens it rather than colouring it. */
-  .m-amountline:focus-within { box-shadow: 0 2px 0 0 var(--m-pink); }
-  .m-presets { display: flex; gap: 8px; margin-top: 16px; }
-  .m-presets button {
-    flex: 1; min-height: 32px; border-radius: 8px; background: transparent;
-    border: 1px solid var(--m-line-strong); color: #fff; font-size: 14px; font-weight: 500; cursor: pointer;
-  }
-  .m-presets button:hover { background: rgba(255, 45, 139, .10); filter: none; }
-  .m-quote { margin-top: 24px; padding: 16px; border-radius: 10px; background: var(--m-surface); }
-  .m-qrow { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 14px; color: var(--m-dim); letter-spacing: .25px; }
-  .m-qrow span:last-child { color: #fff; font-variant-numeric: tabular-nums; }
-  .m-qtotal { display: flex; justify-content: space-between; align-items: baseline; margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--m-line); }
-  .m-qtotal .v { font-size: 24px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--m-pink); }
-  .m-qnote { font-size: 12px; color: var(--m-dim); margin-top: 8px; letter-spacing: .4px; line-height: 1.5; }
+  
+
+
+
+
+
+
+
+
+
 
   .m-field {
     background: var(--m-highest); border-radius: 8px 8px 0 0;
@@ -714,24 +582,18 @@
      desktop layout's right-hand column) with a selector that outranks anything
      scoped to .m-step, so a .rail here rendered every timeline with no nodes
      and no connecting line at all. */
-  .m-step { display: flex; gap: 16px; transition: opacity .4s; }
-  .m-step .tl { display: flex; flex-direction: column; align-items: center; }
-  .m-step .node {
-    width: 28px; height: 28px; flex: none; border-radius: 50%;
-    display: grid; place-items: center; background: var(--m-raised); color: var(--m-faint);
-  }
-  .m-step.done .node { background: var(--m-pink); color: #fff; }
-  .m-step.active .node { background: var(--m-pink); color: #fff; animation: mPulse 1.6s infinite; }
-  .m-step .line { width: 2px; flex: 1; min-height: 20px; background: var(--m-line); margin: 4px 0; }
-  .m-step:last-child .line { display: none; }
-  .m-step .body { padding-bottom: 18px; min-width: 0; }
-  .m-step .t { font-size: 16px; letter-spacing: .15px; }
-  .m-step .d { font-size: 12px; color: var(--m-dim); font-family: var(--m-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px; }
-  .m-ref {
-    margin-top: 8px; padding: 20px; border-radius: 10px; background: var(--m-amber-tint);
-    color: var(--m-amber); text-align: center; animation: mRise .4s ease;
-  }
-  .m-ref .code { font-size: 32px; font-weight: 400; letter-spacing: 6px; margin: 10px 0 4px; font-variant-numeric: tabular-nums; }
+  
+
+
+
+
+
+
+
+
+
+
+
 
   /* ---------- activity + profile ----------
      Uses the design spec's tokens. The Noir mockups draw these screens with
@@ -739,8 +601,7 @@
      spec ("nothing above 12px, 50% only for status dots") and the home and send
      screens. Follow the spec. Activity rows reuse the dashboard's .m-row so the
      two lists stay in sync. */
-  #dashboard.m-on[data-msub="activity"] #m-activity-screen,
-  #dashboard.m-on[data-msub="detail"] #m-detail-screen,
+  
   #dashboard.m-on[data-msub="share"] #m-share-screen,
   #dashboard.m-on[data-msub="monerium"] #m-monerium-screen { display: block; }
   #dashboard.m-on[data-msub="recovery"] #m-recovery-screen { display: block; }
@@ -786,10 +647,10 @@
   .m-shlink { text-align: center; font: 400 10.5px var(--m-mono); color: var(--m-faint); margin-top: 10px; word-break: break-all; }
 
   /* ---------- transaction detail ---------- */
-  .m-dethead { text-align: center; padding: 8px 0 4px; }
-  .m-dethead .amt { font: 600 42px/1 var(--m-display); letter-spacing: -.03em; }
-  .m-dethead .who { font-size: 12px; color: var(--m-dim); margin-top: 10px; }
-  .m-dethead .m-tag { display: inline-block; margin-top: 14px; }
+  
+
+
+
   /* Detail rows are label-left / value-right, per the handoff. The stacked
      .m-detrow above is for the funding screens, where the value is an IBAN or
      an address that needs the full width. */
@@ -797,25 +658,17 @@
   .m-detrow.kv .m-rowk { flex: none; }
   .m-detrow.kv .m-rowv { margin-top: 0; text-align: right; min-width: 0; word-break: break-all; }
 
-  .m-title { display: flex; align-items: flex-end; height: 112px; padding-bottom: 20px; font-size: 32px; font-weight: 400; letter-spacing: -.01em; }
-  .m-filters { display: flex; gap: 8px; margin-bottom: 4px; overflow-x: auto; padding-bottom: 4px; }
-  .m-filters button {
-    flex: none; display: flex; align-items: center; gap: 5px; padding: 0 12px; min-height: 32px;
-    border-radius: 8px; font: 500 11.5px Inter, sans-serif; letter-spacing: .01em; cursor: pointer;
-    background: transparent; border: 1px solid var(--m-line); color: var(--m-dim);
-  }
-  .m-filters button:hover { border-color: var(--m-line-strong); color: #fff; filter: none; }
-  .m-filters button.on { background: var(--m-pink-tint); border-color: var(--m-pink-border); color: var(--m-pink-soft); }
-  .m-filters .material-symbols-rounded { font-size: 15px; }
 
-  .m-idcard { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 12px; background: var(--m-surface); border: 1px solid var(--m-line); }
-  .m-idcard .av {
-    width: 44px; height: 44px; flex: none; border-radius: 10px; background: var(--m-pink-tint);
-    border: 1px solid var(--m-pink-border); display: grid; place-items: center;
-    color: var(--m-pink); font: 600 15px var(--m-display); letter-spacing: .04em;
-  }
-  .m-idcard .n { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
-  .m-idcard .e { font-size: 11.5px; color: var(--m-dim); margin-top: 2px; }
+
+
+
+
+
+
+
+
+
+
   .m-seclabel {
     font: 500 9.5px var(--m-mono); letter-spacing: .16em; text-transform: uppercase;
     color: var(--m-faint); margin: 22px 0 8px;
@@ -832,11 +685,9 @@
 
   /* Each designed sub-screen is its own block; data-msub picks one. */
   .m-screen { display: none; }
-  #dashboard.m-on[data-msub="add"] #m-add-screen,
-  #dashboard.m-on[data-msub="bank"] #m-bank-screen,
-  #dashboard.m-on[data-msub="card"] #m-card-screen,
-  #dashboard.m-on[data-msub="crypto"] #m-crypto-screen { display: block; }
-  #dashboard.m-on:not([data-msub="home"]) #m-home { display: none; }
+  
+  #dashboard.m-on[data-msub="card"] #m-card-screen{ display: block; }
+
 
   .m-sheadrow { display: flex; align-items: center; height: 64px; }
   .m-backbtn {
@@ -865,11 +716,7 @@
   .m-optrow .d { display: block; font-size: 11px; color: var(--m-faint); margin-top: 2px; }
   .m-optrow .ch { font-size: 18px; color: var(--m-faint); flex: none; }
   /* Destination/asset square on the list rows, same 34px tile as .m-row .cc. */
-  .m-optrow .cc {
-    width: 34px; height: 34px; flex: none; border-radius: 9px; background: var(--m-sunken);
-    border: 1px solid var(--m-line); display: grid; place-items: center;
-    font: 500 10px var(--m-mono); letter-spacing: .06em; color: var(--m-dim);
-  }
+  
 
   /* Copyable detail rows. */
   .m-rows { margin-top: 20px; border-radius: 12px; background: var(--m-surface); border: 1px solid var(--m-line); overflow: hidden; }

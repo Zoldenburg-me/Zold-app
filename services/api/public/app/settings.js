@@ -70,14 +70,12 @@ function phSecurityChecks() {
 PH.settings = {
   title: "Settings",
   live: () => JSON.stringify([user?.name, user?.email, user?.monerium?.method, user?.monerium?.connectedAt, user?.paymentPage?.handle, user?.paymentPage?.settlementAsset, user?.paymentPage?.autoConvert,
-    phKey?.protection, phSecurityChecks(), user?.kycStatus]),
+    user?.kycStatus]),
   html() {
     const u = user || {};
-    const checks = phSecurityChecks();
     const mon = u.monerium?.method === "api_keys" ? "Connected with your own keys" : hasConnectedMonerium(u) ? "Connected" : "Not connected";
+    // Account and Security sit on Profile, one tap up: listed once, there.
     const account = [
-      Z.row({ lead: Z.iconTile({ icon: "person" }), title: "Account", sub: [ownAccountName(u), u.email].filter(Boolean).join(" · "), href: "#account-details" }),
-      Z.row({ lead: Z.iconTile({ icon: "shield_lock" }), title: "Security", sub: "Recovery, sign-in, who can approve and spend", right: checks ? Z.tag(`${checks} to check`, "amber") : "", href: "#security" }),
       Z.row({ lead: Z.iconTile({ icon: "currency_exchange" }), title: "Currency and auto-convert", sub: phCurrencyWords(u.paymentPage), href: "#settings/currency" }),
       Z.row({ lead: Z.iconTile({ icon: "description" }), title: "Documents", sub: "Statements and verifiable documents", href: "#documents" }),
     ];
@@ -90,8 +88,7 @@ PH.settings = {
     `)}`;
   },
   bind(root) {
-    phLoadKey("settings");
-    root.querySelector("#ph-signout").onclick = () => $("btn-signout").click();
+    root.querySelector("#ph-signout").onclick = () => signOut();
   },
 };
 
@@ -201,7 +198,7 @@ async function phLoadSoon() {
 
 PH.soon = {
   title: "Coming soon",
-  live: () => JSON.stringify([user?.iban, user?.kycStatus, caps.cashRail, phCache.soon?.length]),
+  live: () => JSON.stringify([user?.iban, user?.kycStatus, caps.cashRail, caps.cryptoSend, phCache.soon?.length]),
   html() {
     const u = user || {};
     const soonTile = Z.iconTile({ icon: "hourglass_top", tone: "a" });
@@ -219,7 +216,7 @@ PH.soon = {
       ...(!caps.cashRail ? [Z.row({ lead: soonTile, title: "Cash pickup", sub: "Opens with a payout partner", soon: true })] : []),
       ...(later.length ? [Z.row({ lead: soonTile, title: "Accounts in other currencies", sub: `${later.length > 1 ? `${later.slice(0, -1).join(", ")} and ${later.at(-1)}` : later[0]}: waiting on an account provider`, soon: true })] : []),
       Z.row({ lead: soonTile, title: "More countries", sub: "Bank transfers reach Europe only, for now", soon: true }),
-      Z.row({ lead: soonTile, title: "Sending to a crypto wallet", sub: "Not built yet", soon: true }),
+      ...(!caps.cryptoSend ? [Z.row({ lead: soonTile, title: "Sending to a crypto wallet", sub: "Not open on this account yet", soon: true })] : []),
     ];
     return `${phTop("Coming soon", "more")}${phMain(`
       <p class="z-sub">What this account can’t do yet, and why. Each one switches on here as soon as it works.</p>

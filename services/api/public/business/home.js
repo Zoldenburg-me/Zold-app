@@ -17,7 +17,7 @@
  * - Security and the set-up list speak only for the company login in its own
  *   company, from what Access reads (access-model.js).
  */
-import { $, Z, api, cap, day, ensureMe, esc, eur, gateHtml, maskIban, masked, me, org, ownSafe, refreshMe, roleCan, safeAddressHtml, view, when, ymd } from "./core.js";
+import { $, Z, api, cap, day, ensureMe, esc, eur, gateHtml, maskIban, masked, me, org, ownSafe, readHealth, refreshMe, reviewOn, roleCan, safeAddressHtml, view, when, ymd } from "./core.js";
 import { META, RENDER, linkBtn, moneriumLink } from "./views.js";
 import { setTopBalance, submittedInvoices, waitingForMe } from "./nav.js";
 import { draftTag, draftTitle, draftTotal, invAmount, invWho, loadMembers, memberName } from "./screens.js";
@@ -366,7 +366,7 @@ function attention({ waiting, invoices, lines, accounts }) {
       "Submitted through your invoice link",
       `<button type="button" class="z-btn z-btn--primary" data-act="inv-suppliers"><span>Review</span></button>`));
   }
-  const late = (invoices || []).filter((i) => i.direction === "outgoing" && i.overdue && !["PAID", "RECONCILED", "REPLACED", "DELETED", "DRAFT"].includes(i.state));
+  const late = owedInvoices(invoices).filter((i) => i.overdue);
   if (late.length) {
     const first = late[0];
     const who = first.issued?.recipient?.name || "Customer";
@@ -389,7 +389,7 @@ function attention({ waiting, invoices, lines, accounts }) {
  *  login whose own account backs this organisation connects Monerium for it. */
 function noIbanHtml(accounts) {
   // A company's account is its own Safe; its keys and its IBAN are in Settings → Monerium.
-  if (org.entity === "company") return `<p class="zb-hint">No IBAN yet. Connect the company’s own Monerium keys, then issue the company’s IBAN onto its Safe, in Settings → Monerium.</p>${linkBtn("Settings", "settings")}`;
+  if (org.entity === "company") return `<p class="zb-hint">No IBAN yet. Connect the company’s own Monerium keys, then issue the company’s IBAN onto its Safe, in Settings → Monerium.</p><a class="z-btn z-btn--secondary" href="?view=settings&amp;sec=monerium" data-settings-sec="monerium" data-view-link="settings"><span>Settings → Monerium</span></a>`;
   const step = noIbanStep(org.type === "personal" || isOwnCompanyOrg(me, org, accounts), me);
   const whose = org.type === "personal" ? "you" : esc(org.name);
   if (step === "not-own") return `<p class="zb-hint">No IBAN yet. Monerium issues one once it has verified ${whose}, and only the company’s own login can connect it.</p>${linkBtn("Accounts", "accounts")}`;
@@ -489,7 +489,7 @@ RENDER.overview = async () => {
     books ? api(`/api/orgs/${org.id}/bookkeeping/statement`) : Promise.resolve(null),
     refreshMe(),
     // Null for any member but the company login (access-model.js).
-    Promise.race([ensureMe().then((u) => loadAccess(u, api)), new Promise((ok) => { setTimeout(ok, ACCESS_WAIT_MS, null); })]),
+    Promise.race([ensureMe().then((u) => loadAccess(u, api, readHealth)), new Promise((ok) => { setTimeout(ok, ACCESS_WAIT_MS, null); })]),
     // A company's own Monerium keys, for owners and admins (org-monerium-model.js).
     companyKeys ? api(`/api/orgs/${org.id}/monerium`) : Promise.resolve(null),
   ]);
@@ -513,7 +513,7 @@ RENDER.overview = async () => {
   const cards = [];
   if (invoices) {
     const out = invoices.filter((i) => i.direction === "outgoing" && i.state !== "DELETED");
-    const open = out.filter((i) => !["PAID", "RECONCILED", "REPLACED", "DRAFT"].includes(i.state));
+    const open = owedInvoices(invoices);
     const late = open.filter((i) => i.overdue);
     const paid = out.filter((i) => ["PAID", "RECONCILED"].includes(i.state) && within(i.payment?.paidAt || i.payment?.manual?.at, 30));
     // Euros are summed; an invoice in another currency is counted beside the sum, never added into it.
@@ -529,7 +529,11 @@ RENDER.overview = async () => {
     const sent = lines
       ? ["Sent, last 30 days", out30.length, cents(out30, "out") / 100]
       : ["Sent", by("EXECUTED").length, total(by("EXECUTED"))];
-    cards.push(statCard("home-pay", "Payments", "payments", [["Waiting for review", by("PENDING_REVIEW").length, total(by("PENDING_REVIEW"))], ["Approved, not sent", by("REVIEWED").length, total(by("REVIEWED"))], sent]));
+    // With review off a saved payment waits as DRAFT, and there is nothing to review.
+    const waiting = reviewOn()
+      ? [["Waiting for review", by("PENDING_REVIEW").length, total(by("PENDING_REVIEW"))], ["Approved, not sent", by("REVIEWED").length, total(by("REVIEWED"))]]
+      : [["Saved, not sent", by("DRAFT").length, total(by("DRAFT"))]];
+    cards.push(statCard("home-pay", "Payments", "payments", [...waiting, sent]));
   }
 
   const cmds = commands();

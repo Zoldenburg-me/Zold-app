@@ -214,7 +214,7 @@ await t("onboarding makes a key only when this browser lacks the bound one, and 
   assert.match(fn, /createKey\(credId\(\), \{ replaceDamaged, staleFor: bound \}\)/);
   assert.match(fn, /if \(bound && address\.toLowerCase\(\) === bound\.toLowerCase\(\)\) return u;/);
   // Send makes sure of the key before the transfer exists.
-  for (const file of ["send.js", "phone-send.js"]) {
+  for (const file of ["phone-send.js"]) {
     const send = readFileSync(path.join(ROOT, "services/api/public/app", file), "utf8");
     const ensure = send.indexOf("await registerDeviceKey(user);");
     assert.ok(ensure > 0 && ensure < send.indexOf('api("/api/transfers"'), file);

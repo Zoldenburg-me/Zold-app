@@ -239,16 +239,6 @@ async function loadCapabilities() {
     /* keep the safe defaults */
   }
   obCapsChanged();
-  renderFundCard();
-}
-
-/** How money actually arrives: a real SEPA transfer to the Monerium IBAN. */
-function renderFundCard() {
-  const hint = $("fund-real-hint");
-  if (!hint) return;
-  hint.textContent = user?.iban
-    ? "Transfer euros to the IBAN above from any bank. They arrive as balance here once Monerium has added them to your account."
-    : "Your IBAN appears here once your Monerium account is connected and the IBAN is activated.";
 }
 
 /* What the account's segment includes. A pre-segmentation account keeps
@@ -333,86 +323,9 @@ function ibanWait(u = user) {
         sub: "Your IBAN is requested. It usually appears within minutes." };
 }
 
-function renderFundingActions(u = user) {
-  const row = $("funding-actions");
-  const hint = $("funding-action-hint");
-  if (!row || !hint || !u) return;
-  const funding = u.funding || {};
-  const needsIban = kycApproved(u) && !u.iban && funding.mode === "sandbox";
-  // While an import is under way on this device, "Finish smart wallet" would
-  // deploy the account's own Safe and end it: offer the import's last step.
-  const importing = needsPasskeySafeSetup(u) && !!safeImportFlag(u);
-  const showSafe = needsIban && needsPasskeySafeSetup(u) && !importing;
-  // Approval is already settled by this point (needsIban requires it), so the
-  // remaining step is the same for both paths: one passkey ceremony that links
-  // the Safe and issues the IBAN. In-house approved users do not need
-  // Monerium's OAuth.
-  const showActivate = needsIban && !needsPasskeySafeSetup(u);
-  row.classList.toggle("hidden", !(showSafe || showActivate || importing));
-  $("btn-finish-safe").classList.toggle("hidden", !showSafe);
-  $("btn-finish-import").classList.toggle("hidden", !importing);
-  $("btn-monerium-dashboard").classList.toggle("hidden", !showActivate);
-  const movedAway = ibanMovedAway(u);
-  $("btn-monerium-dashboard").textContent = movedAway ? IBAN_MOVED_AWAY.action : "Get your IBAN";
-  hint.classList.toggle("hidden", !(showSafe || showActivate || importing));
-  hint.textContent = movedAway && showActivate
-    ? `${IBAN_MOVED_AWAY.title} ${IBAN_MOVED_AWAY.sub}`
-    : importing
-    ? "Once your Safe’s owner has added this phone, finish bringing the Safe in."
-    : showSafe
-    ? "Finish setting up your account first, then get your IBAN."
-    : showActivate
-      ? hasConnectedMonerium(u)
-        ? "Your Monerium account is connected. Get your IBAN with one approval on this device."
-        : "Get your IBAN with one approval on this device. It links your account to Monerium."
-      : "";
-}
-
-/* The settings row reads the account row; Profile → Recovery reads the chain
-   and holds every control. */
-async function loadRecoveryInfo() {
-  recoveryInfo = user ? { safe: user.passkeySafe } : null;
-  return recoveryInfo;
-}
-
-function renderRecoveryInfo() {
-  const el = $("set-recovery");
-  const btn = $("btn-recovery-start");
-  if (!el || !btn) return;
-  const safe = user?.passkeySafe;
-  btn.textContent = "Manage";
-  btn.disabled = !safe || safe.status !== "active" || (!caps.zoldenburgRecovery && !caps.emailSmsRecovery);
-  el.textContent = !caps.zoldenburgRecovery && !caps.emailSmsRecovery ? "No recovery helper on this deployment."
-    : safe?.recovery?.status === "active" ? "Zoldenburg recovery is on."
-      : safe?.candideRecovery?.guardianStatus === "active" ? "Email/SMS recovery is on."
-        : "No recovery helper — Zoldenburg UG cannot recover this account if you lose this device.";
-}
-
-function startRecoveryRequest() {
-  mobileNav("recovery");
-}
-
+/* The Monerium screens redraw from a new account state (app/onboarding.js). */
 function renderKycState(u = user) {
-  if (!u) return;
-  const blocked = !kycApproved(u);
-  const [label, main, detail] = kycCopy(u.kycStatus, u);
-  for (const [id, value] of [
-    ["kyc-label", label], ["kyc-main", main], ["kyc-detail", detail],
-    ["dash-kyc-label", label], ["dash-kyc-main", main], ["dash-kyc-detail", detail],
-  ]) {
-    const el = $(id);
-    if (el) el.textContent = value;
-  }
-  // Nothing connected yet = offer the two routes. A chosen-but-abandoned OAuth
-  // (path set, never authorised) still counts as nothing connected.
-  const needsChoice = blocked && u.kycStatus === "pending" && !hasConnectedMonerium(u);
-  $("kyc-choice")?.classList.toggle("hidden", !needsChoice);
-  $("kyc-card")?.classList.toggle("hidden", !blocked);
-  renderKycGate(u, needsChoice);
-  $("btn-send").disabled = blocked;
-  document.querySelectorAll(".dest-btn").forEach((b) => { b.disabled = blocked; });
-  $("fund-card")?.classList.toggle("hidden", blocked);
-  $("send-card")?.classList.toggle("hidden", blocked);
+  if (u) renderKycGate();
 }
 
 async function refresh() {
@@ -420,8 +333,6 @@ async function refresh() {
   try {
     renderUser(await api(`/api/users/${user.id}`));
     await loadTransfers();
-    await loadRecoveryInfo();
-    renderRecoveryInfo();
   } catch (e) {
     // A 401 means the session is gone; frozen numbers would say otherwise.
     if (e?.status === 401) return signOut();
@@ -435,55 +346,8 @@ async function refresh() {
   phRecoveryCheck();
 }
 
-function switchView(view) {
-  activeView = view;
-  document.querySelectorAll(".view").forEach((el) => el.classList.toggle("active", el.id === `view-${view}`));
-  document.querySelectorAll(".nav a").forEach((a) => {
-    const on = a.dataset.view === view;
-    a.classList.toggle("active", on);
-    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-  });
-  $("view-title").textContent = ({ dashboard: "Dashboard", transactions: "Transactions", accounts: "Accounts", contacts: "Contacts", settings: "Settings" })[view] || "Dashboard";
-  $("send-card")?.classList.toggle("hidden", view !== "dashboard" || !kycApproved(user));
-  renderShellPages();
-}
-
-function renderShellPages() {
-  if (!user) return;
-  $("send-card")?.classList.toggle("hidden", activeView !== "dashboard" || !kycApproved(user));
-  const bal = knownBalance(user);
-  $("acct-balance").innerHTML = bal === null ? esc(UNREAD_BALANCE) : `<span class="cur">€</span>${fmt(bal)}`;
-  const movedAway = ibanMovedAway(user);
-  $("acct-iban").textContent = user.iban || (movedAway ? "Moved to another app" : "Not issued yet");
-  const plannedSafe = needsPasskeySafeSetup(user) ? user.passkeySafe?.address : null;
-  $("acct-address").textContent = plannedSafe ? `planned ${shortAddr(plannedSafe)} — not set up yet` : (user.address || "—");
-  document.querySelector('[data-copy="acct-address"]')?.classList.toggle("hidden", !!plannedSafe);
-  $("acct-owner").textContent = user.passkeySafe?.status === "active"
-    ? "You approve every payment"
-    : "Setup not finished";
-  $("acct-kyc").textContent = kycCopy(user.kycStatus, user)[1];
-  $("acct-kyc-chip").textContent = (user.kycStatus || "approved").toUpperCase();
-  $("acct-kyc-chip").className = user.kycStatus === "approved" ? "chip ok" : user.kycStatus === "rejected" ? "chip err" : "chip review";
-  const funding = user.funding || {};
-  $("acct-funding").textContent = user.iban
-    || (movedAway ? `${IBAN_MOVED_AWAY.title} ${IBAN_MOVED_AWAY.sub}` : funding.detail)
-    || `${funding.mode || "sandbox"} · ${funding.status || "active"}`;
-  $("acct-funding-chip").textContent = (funding.status || "ACTIVE").toUpperCase();
-  $("acct-funding-chip").className = funding.status === "error" ? "chip err" : funding.status === "active" || user.iban ? "chip ok" : "chip pend";
-  $("acct-authorizer").textContent = user.authorizerAddress || "Registered when you send from this browser.";
-  $("set-passkey").textContent = user.passkey ? `Credential ${user.passkey.credentialId.slice(0, 16)}…` : "Not set up on this account yet.";
-  $("set-device").textContent = user.authorizerAddress ? `Bound to ${user.authorizerAddress.slice(0, 10)}…${user.authorizerAddress.slice(-6)}` : "Not bound yet.";
-  const safe = user.passkeySafe;
-  $("set-wallet-policy").textContent = !safe
-    ? "Not set up yet."
-    : safe.importedAt
-      // An imported Safe may keep the owner's own wallet as a second owner.
-      ? "Your company’s Safe, brought into Zold · you approve every payment Zold makes. Any other approver is your own wallet."
-      : `You are the only approver · every payment needs your approval.`;
-  renderRecoveryInfo();
-  renderContacts();
-  renderTransactionPage();
-}
+/* Back on a hidden tab: read now, not at the next tick. */
+document.addEventListener("visibilitychange", () => { if (!document.hidden && user && poll) refresh(); });
 
 async function loadTransfers() {
   if (!user) return;
@@ -493,7 +357,6 @@ async function loadTransfers() {
     histLoadFailed = false;
     histLoaded = true;
     renderHistory();
-    renderTransactionPage();
   } catch {
     // Say so rather than letting the list read "No transfers yet".
     histLoadFailed = true;

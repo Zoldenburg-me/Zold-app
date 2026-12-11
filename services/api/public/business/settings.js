@@ -3,7 +3,7 @@
  * chosen section on the right. Organisation and Monerium open in place; the
  * other entries are their own screens.
  */
-import { Z, api, cap, ensureMe, esc, issuerFieldNames, issuerIds, me, org, plain, roleCan } from "./core.js";
+import { Z, api, cap, ensureMe, esc, issuerFieldNames, issuerIds, me, org, plain, readHealth, roleCan } from "./core.js";
 import { META, RENDER, moneriumLink } from "./views.js";
 import { isOwnCompanyOrg } from "./access-model.js";
 import { mayChangeEntity, settingsSecFrom } from "./settings-model.js";
@@ -24,10 +24,12 @@ function menu(accounts) {
   const here = (id, label) => `<button type="button" class="zb-set-menu__item" data-ss="${id}"${ss.sec === id ? ' aria-current="true"' : ""}>${esc(label)}</button>`;
   const away = (v, label) => `<a class="zb-set-menu__item" href="?view=${v}" data-view-link="${v}">${esc(label)}${Z.icon("arrow_forward", "zb-set-menu__out")}</a>`;
   const own = isOwnCompanyOrg(me, org, accounts);
+  // A personal space has one member and no approval step: no Team group.
+  const personal = org.type === "personal";
   const groups = [
-    ["Company", [here("org", "Business profile"), cap("invoices").allowed ? away("invoicing-settings", "Invoicing profile") : ""]],
+    [personal ? "You" : "Company", [here("org", personal ? "Profile" : "Business profile"), cap("invoices").allowed ? away("invoicing-settings", "Invoicing profile") : ""]],
     // Members only where the sidebar lists it; Access is one screen, for approvals and, in its own company, the login's sign-in.
-    ["Team", [shown({ capability: "members.manage" }) ? away("members", "Members and access") : "", away("access", own ? "Approvals, sign-in and recovery" : "Who approves payments")]],
+    ...(personal ? [] : [["Team", [shown({ capability: "members.manage" }) ? away("members", "Members") : "", away("access", own ? "Access: approvals, sign-in, recovery" : "Access: who approves payments")]]]),
     ["Account", [here("monerium", "Monerium"), own
       ? `<a class="zb-set-menu__item" href="/app?from=business#page-settings">Payment page${Z.icon("open_in_new", "zb-set-menu__out")}<span class="z-sr"> (the app)</span></a>`
       : `<a class="zb-set-menu__item" href="/app?from=business#security">Your sign-in and recovery${Z.icon("open_in_new", "zb-set-menu__out")}<span class="z-sr"> (the app)</span></a>`]],
@@ -62,7 +64,7 @@ function orgSection() {
   const ids = issuerIds(org);
   const names = issuerFieldNames(a.country);
   const d = org.issuerDetails || {};
-  return section("Business profile", "Who you are on every invoice you issue. The country decides which invoicing rules apply.",
+  return section(org.type === "personal" ? "Profile" : "Business profile", "Who you are on every invoice you issue. The country decides which invoicing rules apply.",
     rows([["Name", org.name], ["Legal name", org.legalName],
       ["Legal form", org.entity === "company" ? "Company" : org.entity === "sole_trader" ? "Sole trader" : ""],
       ["Address", address], ["Country", country],
@@ -166,7 +168,7 @@ RENDER.settings = async () => {
   const company = companyKeysHere(org, roleCan(org.role, "accounts"));
   const [acc, , ks, hs] = await Promise.allSettled([api(`/api/orgs/${org.id}/accounts`), ensureMe(),
     company ? api(`/api/orgs/${org.id}/monerium`) : Promise.resolve(null),
-    api("/api/health").catch(() => null)]);
+    readHealth().catch(() => null)]);
   // The company's deposits, read live from Monerium once its IBAN is issued.
   // Not awaited: the screen draws first and the list fills in, whichever
   // section is open (switching sections reuses it).

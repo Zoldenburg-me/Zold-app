@@ -185,7 +185,7 @@ RENDER.contacts = async () => {
 
 META.members = () => ({
   title: "Members",
-  sub: "Whoever proposes a payment can’t approve it. The company always keeps at least one owner.",
+  sub: `${reviewOn() ? "Whoever proposes a payment can’t approve it. " : ""}The company always keeps at least one owner.`,
   actions: roleCan(org.role, "members") ? primary("Invite member", 'data-act="invite"', "person_add") : "",
 });
 

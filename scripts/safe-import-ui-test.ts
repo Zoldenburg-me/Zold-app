@@ -136,28 +136,9 @@ await check("with an import in progress nothing deploys, even where the capabili
   setCaps({ safeImport: false });
   await assert.rejects(run("finishPasskeySafeSetup()"), /existing Safe/);
   await run("obCreateAccount(document.createElement('button'))");
-  await run("finishDashboardSmartWallet()");
   assert.ok(!deployed(), JSON.stringify(calls));
   setCaps({ safeImport: true });
 });
-await check("Home hides Finish smart wallet while an import is in progress", () => {
-  const els: Record<string, any> = {};
-  const el = (id: string) => (els[id] ??= { classList: { on: new Set<string>(), toggle(c: string, on: boolean) { if (on) this.on.add(c); else this.on.delete(c); } }, textContent: "" });
-  const prev = ctx.document.getElementById;
-  ctx.document.getElementById = (id: string) => (id === "ob-root" ? obRoot : el(id));
-  try {
-    setUser(company({ kycStatus: "approved", funding: { mode: "sandbox" } }));
-    run("renderFundingActions()");
-    assert.ok(!el("btn-finish-safe").classList.on.has("hidden"), "without an import the button shows");
-    run(`setSafeImportFlag("${SAFE}")`);
-    run("renderFundingActions()");
-    assert.ok(el("btn-finish-safe").classList.on.has("hidden"));
-    assert.ok(!el("btn-finish-import").classList.on.has("hidden"));
-  } finally {
-    ctx.document.getElementById = prev;
-  }
-});
-
 const prepared = (over: any = {}) => ({
   safeAddress: SAFE, chainId: 84532, owners: [EOA], threshold: 1, verifier: VERIFIER, verifierDeployed: true, alreadyOwner: false,
   deployVerifier: null,

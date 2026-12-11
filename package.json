@@ -158,7 +158,6 @@
     "business:send-model:test": "tsx scripts/business-send-model-test.ts",
     "phone:home-cards:test": "tsx scripts/phone-home-cards-ui-test.ts",
     "desktop:handle:test": "tsx scripts/desktop-handle-ui-test.ts",
-    "desktop:send:test": "tsx scripts/desktop-send-ui-test.ts",
     "security:test": "tsx scripts/security-hardening-test.ts",
     "store-backend:test": "tsx scripts/store-backend-test.ts",
     "check:pg": "tsx scripts/store-pg-test.ts && tsx scripts/oracle-host-test.ts --pg",
