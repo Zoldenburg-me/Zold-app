@@ -13,7 +13,7 @@
  * wallet address on this network, from the Safe behind the account. A wallet
  * run has exactly one line (walletRunProblem, routes/business/drafts.ts).
  */
-import { Z, api, cap, chainId, esc, eur, gateHtml, maskIban, me, org, reviewOn, roleCan, usdSymbol } from "./core.js";
+import { Z, api, cap, chainId, esc, eur, gateHtml, maskIban, me, org, readHealth, reviewOn, roleCan, usdSymbol } from "./core.js";
 import { loadMembers } from "./screens.js";
 import { META, RENDER, linkBtn } from "./views.js";
 import { companyBankAccounts, fundableAccounts, payableContacts } from "./home-model.js";
@@ -167,7 +167,7 @@ RENDER.send = async () => {
     api(`/api/orgs/${org.id}/contacts`),
     api(`/api/orgs/${org.id}/accounts`),
     loadMembers(),
-    api("/api/health").catch(() => null),
+    readHealth().catch(() => null),
   ]);
   // The control exists only where the API would accept the send.
   const cryptoOn = health?.capabilities?.cryptoSend === true;

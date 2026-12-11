@@ -11,31 +11,7 @@ function renderUser(u) {
   }
   user = u;
   renderKycState(u);
-  const bal = knownBalance(u);
-  $("balance").innerHTML = bal === null ? esc(UNREAD_BALANCE) : `<span class="cur">€</span>${fmt(bal)}`;
-  $("safe-balance").textContent = typeof u.safeBalanceEur === "number" ? `€${fmt(u.safeBalanceEur)}` : UNREAD_BALANCE;
-  $("vault-balance").textContent = bal === null ? UNREAD_BALANCE : `€${fmt(bal)}`;
-  const plannedSafe = needsPasskeySafeSetup(u) ? u.passkeySafe?.address : null;
-  $("address").textContent = plannedSafe ? `planned ${shortAddr(plannedSafe)} — finish setting up your account` : u.address;
-  document.querySelector('[data-copy="address"]')?.classList.toggle("hidden", !!plannedSafe);
   renderHandle(u.paymentPage);
-  const chip = $("fund-chip");
-  if (!kycApproved(u)) {
-    $("iban").textContent = kycCopy(u.kycStatus, u)[2];
-    chip.textContent = "KYC"; chip.className = u.kycStatus === "rejected" ? "chip err" : "chip review";
-  } else if (u.iban) {
-    $("iban").textContent = u.iban;
-    chip.textContent = "ACTIVE"; chip.className = "chip ok";
-  } else if ((u.funding || {}).status === "error") {
-    $("iban").textContent = (u.funding.detail || "provisioning failed").slice(0, 60);
-    chip.textContent = "ERROR"; chip.className = "chip err";
-  } else {
-    $("iban").textContent = `${(u.funding || {}).detail || "waiting for Monerium"}…`;
-    chip.textContent = "PENDING"; chip.className = "chip pend";
-  }
-  renderFundingActions(u);
-  renderFundCard();
-  renderShellPages();
   renderMobile(u);
 }
 
@@ -49,7 +25,6 @@ function renderUser(u) {
 
 function renderMobile(u = user) {
   if (!u) return;
-  applySegment();
   // The phone screens (app/phone.js) redraw from the same account.
   phRefresh();
 }
@@ -73,7 +48,6 @@ function mobileNavLegacy(target) {
     monerium: "monerium", recovery: "recovery", documents: "documents", signers: "signers" }[target];
   if (!sub) return phGo("settings");
   shell.dataset.msub = sub;
-  switchView("dashboard");
   if (sub === "payment") { $("m-subtitle").textContent = "Payment page"; renderHandle(user?.paymentPage); }
   if (sub === "card") renderCardScreen();
   if (sub === "share") renderShareScreen();
@@ -101,12 +75,6 @@ const HAS = (cap) => (user?.segment?.capabilities ?? [
   // migration fallback.
   "monerium", "gnosis_pay", "safe", "card", "onchain_balance",
 ]).includes(cap);
-
-function applySegment() {
-  // Home, Send and Add money read the capabilities themselves (app/phone.js);
-  // this is what is left of the older layout.
-  $("btn-send")?.classList.toggle("hidden", !HAS("onchain_balance"));
-}
 
 /* ==========================================================================
    CARD — a connected Gnosis Pay account, not a Zold card

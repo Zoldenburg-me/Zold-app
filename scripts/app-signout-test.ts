@@ -95,7 +95,7 @@ async function signIn() {
   ctx.localStorage.setItem("zold-session", token);
   ctx.localStorage.setItem("zoll-session", token);
   ctx.localStorage.setItem("zoll-contacts", JSON.stringify([{ id: "c1", name: "A", destination: "DE00" }]));
-  run(`sessionToken = ${JSON.stringify(token)}; contacts = JSON.parse(localStorage.getItem("zoll-contacts"));`);
+  run(`sessionToken = ${JSON.stringify(token)};`);
   return token;
 }
 const cleared = () => ["zold-session", "zoll-session", "zoll-contacts"].every((k) => ctx.localStorage.getItem(k) === null);
@@ -118,7 +118,6 @@ try {
     assert.equal(await status("GET", token), 401, "a copied token is dead after sign-out");
     assert.ok(cleared(), "session and the legacy contacts key are gone from storage");
     assert.equal(run("sessionToken"), null);
-    assert.equal(run("contacts.length"), 0);
   });
 
   await t("no network: this browser is still signed out", async () => {

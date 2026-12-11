@@ -315,7 +315,9 @@ export async function boot() {
   // Keep ?view= (it is the address of this screen); drop the one-shot
   // outcome parameters so a reload does not repeat the toast.
   if (qs.toString()) {
-    history.replaceState({ view }, "", qs.get("view") ? `${location.pathname}?view=${encodeURIComponent(view)}` : location.pathname);
+    // Settings keeps its section too: RENDER.settings reads it from the address.
+    const sec = view === "settings" && qs.get("sec") ? `&sec=${encodeURIComponent(qs.get("sec"))}` : "";
+    history.replaceState({ view }, "", qs.get("view") ? `${location.pathname}?view=${encodeURIComponent(view)}${sec}` : location.pathname);
   }
   only("#app");
   initSearch();

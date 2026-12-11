@@ -240,7 +240,7 @@ await t("capabilities never loaded: it asks /api/health again, and says it could
   route("send");
   let healthAsked = 0;
   run(`capsLoaded = false; caps = { ...caps, zoldenburgRecovery: undefined, emailSmsRecovery: false }`);
-  run(`obCapsChanged = () => {}; renderFundCard = () => {}`);
+  run(`obCapsChanged = () => {}`);
   ctx.fetch = () => { healthAsked++; return Promise.reject(new Error("down")); };
   await check();
   assert.equal(healthAsked, 1);
@@ -421,7 +421,7 @@ await t("a chain time that is not a number: the warning shows without a date, an
 });
 
 await t("the real account poll asks for the recovery state", async () => {
-  run(`renderUser = () => {}; loadTransfers = async () => {}; loadRecoveryInfo = async () => {}; renderRecoveryInfo = () => {};
+  run(`renderUser = () => {}; loadTransfers = async () => {};
     phLoadDeposits = async () => {}; phRefresh = () => {};`);
   answers = { "/api/users/u1": { id: "u1", passkeySafe: { status: "active" } }, "/recovery/zoldenburg": zOk() };
   await run("refresh()");

@@ -7,11 +7,10 @@
  * recovery changes open the app's own screen on the same sign-in (APP_LINKS).
  */
 import { Z, api, cap, day, deviceLib, ensureMe, esc, org, readHealth, reviewOn, roleCan, ROLE_WORD } from "./core.js";
-import { META, RENDER } from "./views.js";
+import { META, RENDER, settingsBack } from "./views.js";
 import { render } from "./shell.js";
 import { APP_LINKS, approvalView, deviceKeyView, isCompanyLogin, isCompanyOrg, isOwnCompanyOrg, loadAccess, loadOrgRecovery, loadOrgSafe, ORG_RECOVERY, ORG_RECOVERY_NOT_OFFERED, ORG_RECOVERY_UNARMED } from "./access-model.js";
 
-const settingsBack = `<a class="z-btn z-btn--secondary" href="?view=settings" data-view-link="settings">${Z.icon("arrow_back")}<span>Settings</span></a>`;
 const appBtn = (label, href, variant = "secondary") =>
   `<a class="z-btn z-btn--${variant} z-btn--sm" href="${esc(href)}">${esc(label)}${Z.icon("open_in_new")}<span class="z-sr"> (the app)</span></a>`;
 const fullDate = (d) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
@@ -212,7 +211,7 @@ function approvalsCard(members) {
 META.access = () => ({
   title: "Access",
   sub: `Who approves payments from ${org.name}’s account, who can sign for it, and who can recover it.`,
-  actions: settingsBack,
+  actions: settingsBack(),
 });
 
 const retry = (box) => box.querySelector('[data-act="access-retry"]')?.addEventListener("click", () => render({ focus: true }));

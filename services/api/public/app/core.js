@@ -19,10 +19,6 @@ let sessionToken = localStorage.getItem("zold-session")
   // browser is not silently signed out.
   || localStorage.getItem("zoll-session")
   || null;
-let recoveryInfo = null;
-let activeView = "dashboard";
-let txFilter = "all";
-let contacts = JSON.parse(localStorage.getItem("zoll-contacts") || "[]");
 
 const fmt = (n, dp = 2) => Number(n).toLocaleString("en", { minimumFractionDigits: dp, maximumFractionDigits: dp });
 /* The balance the server read from the chain, or null: a failed read leaves
@@ -197,7 +193,6 @@ function endSession() {
       .catch(() => {});
   }
   sessionToken = null;
-  contacts = [];
   for (const k of ["zold-session", "zoll-session", "zoll-contacts"]) localStorage.removeItem(k);
 }
 

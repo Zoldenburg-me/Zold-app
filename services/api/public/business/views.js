@@ -469,13 +469,13 @@ RENDER.soon = async () => {
   return Z.listGroup({ rows });
 };
 
-const settingsBack = () => linkBtn("Settings", "settings", "arrow_back");
+export const settingsBack = () => linkBtn("Settings", "settings", "arrow_back");
 
 /* The languages an invoice can be written in — mirrors INVOICE_LANGUAGES in
    domain/invoicing.ts. Anything outside the set resolves to English. */
 export const INVOICE_LANGUAGE_OPTIONS = [["en", "English"], ["de", "Deutsch"], ["fr", "Français"], ["es", "Español"]];
 
-META.organisation = () => ({ title: "Business profile", sub: "Who you are on every invoice you issue. The country decides which invoicing rules apply.", actions: `${settingsBack()}${primary("Save", 'data-act="save-org"')}` });
+META.organisation = () => ({ title: org.type === "personal" ? "Profile" : "Business profile", sub: "Who you are on every invoice you issue. The country decides which invoicing rules apply.", actions: `${settingsBack()}${primary("Save", 'data-act="save-org"')}` });
 
 /* The fields invoices print about the issuer: one place, read by the
    invoicing profile and every invoice. Labels follow the country. */
@@ -587,7 +587,7 @@ function bankNote(set, account) {
   return `<p class="desc" style="margin-top:-4px">${Z.tag("Not matched", "amber")} This is not your Zold account’s IBAN (${esc(Z.groupIban(account.iban))}). Zold doesn’t see payments to it, so invoices paid there have to be marked paid by hand. Clear the field to use the Zold account.</p>`;
 }
 
-META["invoicing-settings"] = () => ({ title: "Invoicing profile", sub: "Set once, filled in on every invoice.", actions: `${linkBtn("Invoices", "invoices", "arrow_back")}<button type="button" class="z-btn z-btn--primary" data-act="save-invoicing">Save</button>` });
+META["invoicing-settings"] = () => ({ title: "Invoicing profile", sub: "Set once, filled in on every invoice.", actions: `${settingsBack()}<button type="button" class="z-btn z-btn--primary" data-act="save-invoicing">Save</button>` });
 
 RENDER["invoicing-settings"] = async () => {
   const d = await api(`/api/orgs/${org.id}/invoicing/profile`);

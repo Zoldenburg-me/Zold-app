@@ -16,8 +16,7 @@
    Entering the app
    ========================================================================== */
 
-function enterDashboard(name) {
-  name = ownAccountName() || name;
+function enterDashboard() {
   let invite = null;
   try { invite = sessionStorage.getItem("zold-invite"); sessionStorage.removeItem("zold-invite"); } catch {}
   if (invite) {
@@ -41,11 +40,9 @@ function enterDashboard(name) {
   // The older screens still live in #dashboard, in its phone layout.
   $("dashboard").classList.add("m-on");
   phStart();
-  $("userpill").style.display = "flex";
-  $("pillname").textContent = name;
-  $("avatar").textContent = name.trim()[0].toUpperCase();
   if (poll) clearInterval(poll);
-  poll = setInterval(refresh, 5000);
+  // A hidden tab does not poll: each read is a chain read (GET /users/:id).
+  poll = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
   refresh();
   // A "Pay with Zold" link opened while signed out waits for this moment.
   void handlePayDeepLink();
@@ -2270,26 +2267,6 @@ function offerIbanMove(choices, profileId) {
   });
 }
 
-async function activateConnectedMonerium() {
-  clearErr("dep-err");
-  try {
-    // A pending account with nothing connected still needs a Monerium
-    // connection; an approved or connected account activates directly.
-    if (!hasConnectedMonerium() && !kycApproved(user)) return startMoneriumConnect("dep-err");
-    await issueAppIban();
-  } catch (e) { showErr("dep-err", e); }
-}
-
-async function finishDashboardSmartWallet() {
-  clearErr("dep-err");
-  try {
-    await finishPasskeySafeSetup();
-    renderUser(user);
-    const issued = await issueAppIban();
-    if (!issued) await refresh();
-  } catch (e) { showErr("dep-err", e); }
-}
-
 /* ==========================================================================
    Passkey ceremonies
    ========================================================================== */
@@ -2439,16 +2416,8 @@ async function registerDeviceKey(u) {
 }
 
 /* ==========================================================================
-   Home's own buttons (the dashboard still lives in index.html)
+   The payment page screen's own button (#paylink-card in index.html)
    ========================================================================== */
-$("btn-monerium-dashboard").onclick = () => activateConnectedMonerium();
-$("btn-finish-safe").onclick = () => finishDashboardSmartWallet();
-$("btn-finish-import").onclick = () => { obShow(); obGo(obNextAfterAccount() || "monerium", { replace: true }); };
-$("btn-dash-kyc-refresh").onclick = async () => {
-  await refresh();
-  if (kycApproved(user)) enterDashboard(user.name);
-};
-$("btn-recovery-start").onclick = startRecoveryRequest;
 $("btn-links").onclick = () => phGo("get-paid");
 
 /** Kept until the app opens: sign-in and onboarding drop the query. */

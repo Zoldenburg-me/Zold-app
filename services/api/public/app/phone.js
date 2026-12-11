@@ -108,6 +108,17 @@ function phBack(legacyTarget) {
 function phShowRoot(on) {
   $("phone").hidden = !on;
   $("dashboard").style.display = on ? "none" : "grid";
+  document.body.classList.remove("ph-legacy-desk");
+}
+
+/* An older screen on a desktop keeps the sidebar: #ph-root holds only it,
+   fixed at the left, beside the older screen's centred column. */
+function phLegacySide(route) {
+  const on = Boolean(PH_DESK.on() && PH_DESK.side);
+  document.body.classList.toggle("ph-legacy-desk", on);
+  if (!on) return;
+  $("ph-root").innerHTML = PH_DESK.side(route);
+  $("phone").hidden = false;
 }
 
 /* A company login's money moves in Zold Business, where drafts and approvals
@@ -138,6 +149,7 @@ function phOpen(route, { focus = false } = {}) {
   if (PH[route.name]?.tab) phSetFromBusiness(false);
   if (PH_LEGACY[route.name]) {
     phShowRoot(false);
+    phLegacySide(route);
     phSig = "";
     window.scrollTo(0, 0);
     // The share composer needs its payment; the others open by name.
