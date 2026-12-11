@@ -330,6 +330,19 @@ try {
     assert.equal(relayed.length, 0);
   });
 
+  await check("mid-relay the request reads as being approved, and stops once the relay lets go", async () => {
+    await store.updateRecoveryRequest(id, { status: "RELAYING", relaying: { from: "REVIEW_PENDING", at: new Date().toISOString(), token: "t-test" } });
+    try {
+      const r = await call("GET", `/recovery/turnkey/requests/${id}`, undefined, auth());
+      assert.equal(r.body.status, "REVIEW_PENDING");
+      assert.equal(r.body.turnkey.approving, true);
+    } finally {
+      await store.updateRecoveryRequest(id, { status: "REVIEW_PENDING", relaying: undefined });
+    }
+    const r = await call("GET", `/recovery/turnkey/requests/${id}`, undefined, auth());
+    assert.equal(r.body.turnkey.approving, undefined);
+  });
+
   await check("a signature from anyone but the request's guardian is refused, nothing relayed", async () => {
     const r = await call("POST", `/recovery/turnkey/requests/${id}/signature`, await turnkeySign(stranger, digest), auth());
     assert.equal(r.status, 400);
