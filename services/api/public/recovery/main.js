@@ -131,7 +131,7 @@ async function boot() {
   };
   const STATUS = '<p class="r-note" id="r-status" role="status" hidden></p>';
   const APPROVING = "Checking your login and starting the waiting period. This can take up to a minute.";
-  const OWNER_FIRST = "Letting your account’s email know first. This takes up to a minute; keep this page open.";
+  const OWNER_FIRST = "Letting your account’s email know first. This takes up to two minutes; keep this page open.";
 
   /* Say, or stop saying, that the page cannot reach Zold. Its own element,
      outside the screens: a redraw does not hide it, and it never touches a
@@ -498,4 +498,9 @@ async function boot() {
   show();
 }
 
-if (typeof document !== "undefined") boot();
+if (typeof document !== "undefined") {
+  // Back from a Google/Apple login through the back-forward cache: the page
+  // comes back as it was left, buttons disabled mid-step. Start it afresh.
+  addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+  boot();
+}

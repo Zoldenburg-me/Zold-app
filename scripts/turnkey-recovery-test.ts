@@ -42,7 +42,7 @@ const { createTurnkeyRecoveryRouter } = await import("../services/api/src/routes
 const { setOperator } = await import("../services/api/src/operators/principal.js");
 const { sweepTurnkeyRecoveries } = await import("../services/api/src/recovery/turnkey-recovery.js");
 const { recoveryTypedData, recoveryDigest } = await import("../services/api/src/recovery/zoldenburg-guardian.js");
-const { publicRecoveryRequest } = await import("../services/api/src/recovery.js");
+const { FINISHED_SHOWN_MS, finishedRequestFor, publicRecoveryRequest } = await import("../services/api/src/recovery.js");
 const { store } = await import("../services/api/src/store.js");
 type Chain = import("../services/api/src/recovery/turnkey-recovery.js").TurnkeyRecoveryChain;
 
@@ -453,6 +453,19 @@ try {
     assert.equal(r.body.status, "FINALIZED");
     assert.equal(r.body.registerChallenge, undefined, "no new passkey asked for");
     assert.equal((await store.recoveryRequestsForUser("u_rec")).length, before, "no new request");
+  });
+
+  await check("only a recently finished request answers: an old one, or a stopped one, lets a new start through", async () => {
+    const mine = (r: any) => r.id === id;
+    const finishedAt = Date.parse((await store.findRecoveryRequest(id))!.finalizedAt!);
+    assert.ok(await finishedRequestFor("u_rec", "turnkey", mine, finishedAt + FINISHED_SHOWN_MS - 1000));
+    assert.equal(await finishedRequestFor("u_rec", "turnkey", mine, finishedAt + FINISHED_SHOWN_MS + 1000), undefined, "past the window: a new loss");
+    await store.updateRecoveryRequest(id, { status: "CANCELED" });
+    try {
+      assert.equal(await finishedRequestFor("u_rec", "turnkey", mine), undefined, "stopped: never answered as done");
+    } finally {
+      await store.updateRecoveryRequest(id, { status: "FINALIZED" });
+    }
   });
 
   console.log("sweep and cancel");

@@ -1229,5 +1229,20 @@ await check("the owner's mail never going out ends in the refusal, after a bound
   assert.equal(posts, approve.OWNER_WAIT.tries);
 });
 
+await check("any other refusal of the signature ends the approval at once, no retry", async () => {
+  let posts = 0, waits = 0;
+  const api = async (p: string) => {
+    if (p.endsWith("/digest")) return { digest: `0x${"11".repeat(32)}` };
+    posts++;
+    throw Object.assign(new Error("recovery is CANCELED"), { code: "NOT_WAITING" });
+  };
+  const r = await approve.approveWith({ stamper: {}, api, recovery: { requestId: "r1", secret: "s" }, turnkeyApi: "https://t",
+    login: async () => ({ subOrgId: "sub-1", address: "0xabc" }), sign: async () => ({ r: "1", s: "2", v: "0" }),
+    onWait: () => { waits++; }, sleep: async () => {} });
+  assert.deepEqual(r, { step: "error", reason: "recovery is CANCELED" });
+  assert.equal(posts, 1);
+  assert.equal(waits, 0);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
