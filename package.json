@@ -247,7 +247,8 @@
     "viem": "^2.21.0"
   },
   "overrides": {
-    "adm-zip": "0.6.1"
+    "adm-zip": "0.6.1",
+    "ws": "^8.23.0"
   },
   "optionalDependencies": {
     "@esbuild/darwin-x64": "^0.28.1"
