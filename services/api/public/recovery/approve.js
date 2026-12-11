@@ -38,13 +38,19 @@ export async function finishApprove(env) {
   } });
 }
 
+/** The owner's warning mail goes out from a sweep about once a minute; until
+ *  then the API refuses the signature (OWNER_NOT_ALERTED). The signature stays
+ *  good, so it is sent again rather than asking for a new login or code. */
+export const OWNER_WAIT = { tries: 12, ms: 10_000 };
+
 /**
  * Any guardian login, then the same three steps: the API's digest, the
  * guardian's signature from Turnkey (stamped by `stamper`: the browser key
  * for Google, Apple or email, the passkey itself for a passkey), and the API
- * checks and relays it. `login()` answers {subOrgId, address}.
+ * checks and relays it. `login()` answers {subOrgId, address}; `onWait()` is
+ * called each time the owner's warning mail is still on its way.
  */
-export async function approveWith({ stamper, login, api, recovery, turnkeyApi, sign = signRawPayload }) {
+export async function approveWith({ stamper, login, api, recovery, turnkeyApi, sign = signRawPayload, onWait = () => {}, sleep = (ms) => new Promise((ok) => setTimeout(ok, ms)) }) {
   const withSecret = { "x-recovery-secret": recovery.secret };
   const path = (suffix = "") => `/api/recovery/turnkey/requests/${encodeURIComponent(recovery.requestId)}${suffix}`;
   try {
@@ -54,8 +60,15 @@ export async function approveWith({ stamper, login, api, recovery, turnkeyApi, s
     // stamper, every poll would be another prompt.
     const pollActivity = (activityId) => api(path(`/activity/${encodeURIComponent(activityId)}`), undefined, withSecret);
     const signature = await sign({ stamper, baseUrl: turnkeyApi, organizationId: who.subOrgId, signWith: who.address, payload: digest, pollActivity });
-    const request = await api(path("/signature"), signature, withSecret);
-    return { step: "approved", request };
+    for (let tries = 1; ; tries++) {
+      try {
+        return { step: "approved", request: await api(path("/signature"), signature, withSecret) };
+      } catch (e) {
+        if (e?.code !== "OWNER_NOT_ALERTED" || tries >= OWNER_WAIT.tries) throw e;
+        onWait();
+        await sleep(OWNER_WAIT.ms);
+      }
+    }
   } catch (e) {
     if (e?.code === "WRONG_SIGNER") return { step: "error", reason: "That’s a different login from your backup login. Use the one you set up." };
     if (e?.code === "NO_GUARDIAN") return { step: "error", reason: "That isn’t your backup login. Use the one you set up." };

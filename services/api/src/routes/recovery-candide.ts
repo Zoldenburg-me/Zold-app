@@ -70,7 +70,7 @@ import {
   verifyRegistration as verifyChannelOtp,
 } from "../recovery/candide-guardian.js";
 import { b64urlToBuf, issueChallenge, verifyAssertionForChallenge, verifyRegistration } from "../webauthn.js";
-import { claimRelay, endRelay, hashSecret, presentedSecret, publicRecoveryRequest, relayStale, releaseRelay, secretMatchesHash, starterRecoveryRequest, type Relay } from "../recovery.js";
+import { claimRelay, endRelay, finishedRequestFor, hashSecret, presentedSecret, publicRecoveryRequest, relayStale, releaseRelay, secretMatchesHash, starterRecoveryRequest, type Relay } from "../recovery.js";
 import { passkeySafeChallenge } from "../wallet/passkey-safe-plan.js";
 import { hostedGuardianBlocked, ONE_GUARDIAN_MESSAGE } from "../recovery/one-guardian.js";
 import { bindRecoveredPasskey, deployVerifierForOwner } from "../recovery/recovered-passkey.js";
@@ -890,6 +890,8 @@ export function createCandideRecoveryRouter(deps: CandideRecoveryDeps) {
           .recoveryRequestsForUser(user.id))
           .find((r) => r.mode === "candide" && (r.status === "RELAYING" || (["PASSKEY_PENDING", "OTP_PENDING", "GRACE_PERIOD"].includes(r.status) && Date.now() < Date.parse(r.expiresAt))));
         if (open && secretMatches(open, presentedSecret(req))) return { request: open, resumed: true as const };
+        const finished = await finishedRequestFor(user.id, "candide", (r) => secretMatches(r, presentedSecret(req)));
+        if (finished) return { request: finished, resumed: true as const };
         // Only the browser that started a request may resume it. Anyone else who
         // names the account gets no id and no new request while one is open:
         // replacing it would cancel the owner's recovery mid passkey prompt.
