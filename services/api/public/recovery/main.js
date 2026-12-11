@@ -118,7 +118,20 @@ async function boot() {
     const box = el.querySelector("#r-err");
     if (box) { box.textContent = s.error; box.hidden = false; }
   };
-  const busy = (btn, on) => { if (btn) { btn.toggleAttribute("aria-busy", on); btn.disabled = on; } };
+  /* While one step runs, every button on the screen waits (a second click, or a
+     Google button mid-approval, would leave or redo it); `text` says what is happening. */
+  const busy = (btn, on, text = "") => {
+    el.querySelectorAll("button").forEach((b) => { b.disabled = on; });
+    btn?.toggleAttribute("aria-busy", on);
+    say(on ? text : "");
+  };
+  const say = (text) => {
+    const line = el.querySelector("#r-status");
+    if (line) { line.textContent = text; line.hidden = !text; }
+  };
+  const STATUS = '<p class="r-note" id="r-status" role="status" hidden></p>';
+  const APPROVING = "Checking your login and starting the waiting period. This can take up to a minute.";
+  const OWNER_FIRST = "Letting your account’s email know first. This takes up to two minutes; keep this page open.";
 
   /* Say, or stop saying, that the page cannot reach Zold. Its own element,
      outside the screens: a redraw does not hide it, and it never touches a
@@ -263,6 +276,7 @@ async function boot() {
         <input id="r-code" inputmode="numeric" autocomplete="one-time-code" />
         <p class="r-err" id="r-err" role="alert" hidden></p>
         <div class="r-actions"><button type="submit" class="z-btn z-btn--primary" id="r-confirm">Confirm</button></div>
+        ${STATUS}
       </form>`;
     },
     zoldenburg: () => {
@@ -283,7 +297,7 @@ async function boot() {
       const logins = caps.turnkeyLogins || {};
       const email = !logins.email ? "" : s.otp
         ? `<form id="r-tk-code" novalidate>
-            <label for="r-tk-otp">Code sent to ${esc(s.otp.to)}</label>
+            <label for="r-tk-otp">We sent a code to ${esc(s.otp.to)}. It can take a minute to arrive.</label>
             <input id="r-tk-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
             <div class="r-actions"><button class="z-btn z-btn--primary" id="r-tk-confirm">Confirm</button>
               <button type="button" class="z-btn" id="r-tk-new">Send a new code</button></div>
@@ -299,7 +313,8 @@ async function boot() {
       <p class="r-err" id="r-err" role="alert"${s.error ? "" : " hidden"}>${esc(s.error)}</p>
       <div class="z-providers">${providerButtons(caps, "Continue")}
         ${logins.passkey ? `<button type="button" class="z-btn z-provider" id="r-tk-passkey"><span>Use my recovery passkey</span></button>` : ""}</div>
-      ${email}`;
+      ${email}
+      ${STATUS}`;
     },
     wait: () => {
       const until = finalizeAfter(s.request);
@@ -309,7 +324,8 @@ async function boot() {
       <p>It arrives on this phone in <b id="r-left">${esc(ms > 0 ? leftText(ms) : "a moment")}</b>${until ? ` (${esc(until.toLocaleString())})` : ""}. Your old phone gets a heads-up and can stop it in the meantime.</p>
       <p class="r-err" id="r-err" role="alert" hidden></p>
       <div class="r-actions" id="r-finish"${ms > 0 ? " hidden" : ""}><button type="button" class="z-btn z-btn--primary" id="r-finalize">Finish</button></div>
-      <p class="r-note">You can close this page; come back any time to finish.</p>`;
+      ${STATUS}
+      <p class="r-note">You can close this page: it finishes by itself. Then <a href="/app">sign in</a> ${byDevice("with Face ID or fingerprint on this phone", "with the passkey on this device")}.</p>`;
     },
     done: () => `
       <h1 tabindex="-1">Welcome back</h1>
@@ -330,7 +346,7 @@ async function boot() {
       const r = s.request;
       const code = el.querySelector("#r-code").value.replace(/\s+/g, "");
       if (!code) return fail(new Error("Enter the code."));
-      busy(btn, true);
+      busy(btn, true, "Checking your code…");
       try {
         after(s.mode, await api(`/api/recovery/candide/${r.id}/otp`, { challengeId: r.candide.auths[currentAuth(r)].challengeId, otp: code }, auth()));
       } catch (err) { fail(err); } finally { busy(btn, false); }
@@ -349,11 +365,11 @@ async function boot() {
       const recovery = { requestId: s.request.id, secret: secret() };
       el.querySelector("#r-tk-passkey")?.addEventListener("click", async (e) => {
         const btn = e.currentTarget;
-        busy(btn, true);
+        busy(btn, true, APPROVING);
         // Two prompts: the passkey proves which it is (Turnkey names its
         // sub-org), then that passkey stamps the signing request.
         const stamper = new WebauthnStamper({ rpId: location.hostname, userVerification: "required" });
-        const result = await approveWith({ stamper, api, recovery, turnkeyApi: caps.turnkeyApi, login: async () => {
+        const result = await approveWith({ stamper, api, recovery, turnkeyApi: caps.turnkeyApi, onWait: () => say(OWNER_FIRST), login: async () => {
           const { whoami, credentialId } = await passkeyWhoami(stamper, caps.turnkeyOrg);
           stamper.allowCredentials = [{ type: "public-key", id: b64urlToBytes(credentialId) }];
           return api("/api/recovery/turnkey/login", { whoami });
@@ -366,7 +382,7 @@ async function boot() {
         const btn = el.querySelector("#r-tk-send");
         const to = el.querySelector("#r-tk-addr").value.trim();
         if (!to) return fail(new Error("Enter your backup email."));
-        busy(btn, true);
+        busy(btn, true, "Sending a code to your backup email…");
         try { s.otp = { ...(await sendEmailCode(api, to)), to }; s.error = ""; redraw(); el.querySelector("#r-tk-otp")?.focus(); }
         catch (err) { busy(btn, false); fail(err); }
       });
@@ -375,13 +391,13 @@ async function boot() {
       el.querySelector("#r-tk-code")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         const btn = el.querySelector("#r-tk-confirm");
-        busy(btn, true);
+        busy(btn, true, APPROVING);
         const stamper = new IndexedDbStamper();
         let token;
         try {
           token = await emailCodeToToken({ api, stamper, encrypt: encryptOtpCodeToBundle, otp: s.otp, code: el.querySelector("#r-tk-otp").value.replace(/\s/g, "") });
         } catch (err) { busy(btn, false); return fail(err); }
-        const result = await approveWith({ stamper, api, recovery, turnkeyApi: caps.turnkeyApi,
+        const result = await approveWith({ stamper, api, recovery, turnkeyApi: caps.turnkeyApi, onWait: () => say(OWNER_FIRST),
           login: async () => api("/api/recovery/turnkey/login", { verificationToken: token, clientSignature: await emailLoginSignature(stamper, token) }) });
         s.otp = null;
         if (result.step !== "approved") redraw();
@@ -439,7 +455,7 @@ async function boot() {
       tick();
       el.querySelector("#r-finalize")?.addEventListener("click", async (e) => {
         const btn = e.currentTarget;
-        busy(btn, true);
+        busy(btn, true, "Finishing…");
         try { after(s.mode, await api(requestPath(s.mode, s.request.id, "/finalize"), {}, auth())); } catch (err) { fail(err); } finally { busy(btn, false); }
       });
     },
@@ -470,6 +486,7 @@ async function boot() {
           hash: returnedHash, storage: sessionStorage, stamper: new IndexedDbStamper(), api,
           recovery: { requestId: request.id, secret: secret() }, turnkeyApi: caps.turnkeyApi,
           stripHash: () => history.replaceState(null, "", location.pathname),
+          onWait: () => { const p = el.querySelector("p"); if (p) p.textContent = OWNER_FIRST; },
         });
         if (result?.step === "approved") s.request = result.request;
         else if (result?.step === "error") s.error = result.reason;
@@ -481,4 +498,9 @@ async function boot() {
   show();
 }
 
-if (typeof document !== "undefined") boot();
+if (typeof document !== "undefined") {
+  // Back from a Google/Apple login through the back-forward cache: the page
+  // comes back as it was left, buttons disabled mid-step. Start it afresh.
+  addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+  boot();
+}

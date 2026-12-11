@@ -779,6 +779,14 @@ try {
     assert.ok(!r.text.includes("sessionToken"), "no bearer session from the no-session route");
   });
 
+  await t("coming back with the finished request's secret answers it finished, not a new recovery", async () => {
+    const r = await call("/api/recovery/candide", { email: EMAIL, recoverySecret: secret }, undefined, "");
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.id, recovery.id);
+    assert.equal(r.data.status, "FINALIZED");
+    assert.equal(r.data.registerChallenge, undefined, "no new passkey asked for");
+  });
+
   await t("the recovering browser signs in by proving the new passkey through the ordinary login", async () => {
     const c = await call("/api/webauthn/challenge", { purpose: "login" }, undefined, "");
     const r = await call("/api/passkey/login", await newPasskey.assert(c.data.challenge), undefined, "");

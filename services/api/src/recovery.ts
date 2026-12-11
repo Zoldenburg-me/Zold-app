@@ -130,3 +130,17 @@ export function secretMatchesHash(stored: string | undefined, secret: string): b
   const b = Buffer.from(stored, "hex");
   return a.length === b.length && timingSafeEqual(a, b);
 }
+
+/** How long after it finished a recovery still answers its secret with "done".
+ *  The sweep finishes it with the page closed, so the secret can stay in the
+ *  browser: past this window the same browser starting again is a new loss. */
+export const FINISHED_SHOWN_MS = 7 * 24 * 3600_000;
+
+/** The finished request this browser's secret belongs to: a start that
+ *  presents it gets that request back (the page then says "done") instead of
+ *  a new recovery. Only FINALIZED, and only recently: a stopped or expired
+ *  one, or an old one, must let a new start through. */
+export async function finishedRequestFor(userId: string, mode: RecoveryRequest["mode"], matches: (r: RecoveryRequest) => boolean, now = Date.now()) {
+  return (await store.recoveryRequestsForUser(userId)).find((r) =>
+    r.mode === mode && r.status === "FINALIZED" && now - Date.parse(r.finalizedAt ?? "") < FINISHED_SHOWN_MS && matches(r));
+}
