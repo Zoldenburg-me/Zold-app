@@ -148,7 +148,8 @@ async function boot() {
     const r = s.request;
     const gen = s.gen;
     const until = finalizeAfter(r);
-    const wait = until ? Math.min(60000, Math.max(2000, until.getTime() - Date.now() + 1000)) : 60000;
+    // A relay runs for seconds: look again soon.
+    const wait = r.turnkey?.approving ? 3000 : until ? Math.min(60000, Math.max(2000, until.getTime() - Date.now() + 1000)) : 60000;
     s.timer = setTimeout(async () => {
       let next;
       try {
@@ -169,7 +170,7 @@ async function boot() {
         s.misses = 0;
       }
       if (next) {
-        const changed = next.status !== r.status;
+        const changed = next.status !== r.status || Boolean(next.turnkey?.approving) !== Boolean(r.turnkey?.approving);
         // The 1 € step moves while the request stays in review: redraw it
         // in place, without taking focus from the person.
         const stepMoved = !changed && s.mode === "zoldenburg" && bankStepChanged(s.request, next);
@@ -294,6 +295,9 @@ async function boot() {
       <p class="r-note">Write from the email on your account and keep this page open.</p>`;
     },
     approve: () => {
+      if (s.request.turnkey?.approving) return `
+      <h1 tabindex="-1">Confirming your login</h1>
+      <p>${APPROVING}</p>`;
       const logins = caps.turnkeyLogins || {};
       const email = !logins.email ? "" : s.otp
         ? `<form id="r-tk-code" novalidate>
@@ -352,6 +356,7 @@ async function boot() {
       } catch (err) { fail(err); } finally { busy(btn, false); }
     }),
     approve: () => {
+      if (s.request.turnkey?.approving) return;
       el.querySelectorAll("[data-start]").forEach((b) => b.addEventListener("click", async () => {
         busy(b, true);
         try {

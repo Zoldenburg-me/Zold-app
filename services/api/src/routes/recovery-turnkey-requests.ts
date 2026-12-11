@@ -93,6 +93,8 @@ function heldView(r: RecoveryRequest) {
     ...(r.finalizedAt ? { finalizedAt: r.finalizedAt } : {}),
     turnkey: {
       newPasskeyRegistered: Boolean(t?.newPasskey),
+      // A reload mid-relay shows "being approved", not the login buttons again.
+      ...(isBeingSigned(r) ? { approving: true } : {}),
       ...(t?.executeTxHash ? { executeTxHash: t.executeTxHash } : {}),
       ...(t?.finalizeAfter ? { finalizeAfter: t.finalizeAfter } : {}),
       ...(t?.finalizeTxHash ? { finalizeTxHash: t.finalizeTxHash } : {}),
